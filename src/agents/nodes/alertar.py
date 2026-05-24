@@ -11,6 +11,11 @@ SCORE_ALERTA_THRESHOLD = 65.0
 
 
 def node_alertar(state: PipelineState) -> PipelineState:
+    if state.get("demo", False):
+        state.setdefault("analise", {})["alertas_enviados"] = 0
+        logger.info("[Alertas] Modo demo — envio externo pulado")
+        return state
+
     scores = state.get("analise", {}).get("scores", [])
     ofertas = state.get("ofertas", [])
     macro = state.get("macro", {})

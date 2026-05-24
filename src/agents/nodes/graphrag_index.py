@@ -7,6 +7,11 @@ logger = logging.getLogger(__name__)
 
 
 def node_graphrag_index(state: PipelineState) -> PipelineState:
+    if state.get("demo", False):
+        state["graphrag_indexado"] = False
+        logger.info("[GraphRAG] Modo demo — indexacao vetorial pulada")
+        return state
+
     ofertas = state.get("ofertas_normalizadas", state.get("ofertas", []))
     if not ofertas:
         return state

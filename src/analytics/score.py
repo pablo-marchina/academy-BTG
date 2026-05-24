@@ -1,17 +1,23 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 import logging
 from typing import Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
 PESOS = {
-    "premio_curva": 0.30,
-    "rating": 0.20,
-    "garantia": 0.15,
-    "liquidez": 0.10,
+    "premio_curva": 0.22,
+    "rating": 0.12,
+    "garantia": 0.12,
+    "liquidez": 0.05,
+    "volume": 0.08,
+    "lastro": 0.05,
+    "issuer_presenca": 0.05,
+    "duration": 0.05,
     "timing": 0.10,
-    "origem": 0.10,
-    "complexidade": 0.05,
+    "origem": 0.08,
+    "complexidade": 0.025,
+    "prazo_reserva": 0.025,
+    "rating_agencia": 0.05,
 }
 
 RATING_PONTOS = {
@@ -32,22 +38,181 @@ GARANTIA_PONTOS = {
     "": 20,
 }
 
-PRODUTO_PESO_LIQUIDEZ = {
-    "cdb": 80, "lci": 70, "lca": 70,
-    "debenture": 60, "cri": 50, "cra": 50,
-    "fii": 40, "fip": 30,
+from .produto_map import LIQUIDEZ_POR_PRODUTO as PRODUTO_PESO_LIQUIDEZ
+
+AGENCIA_PESO = {
+    "s&p": 1.0, "standard & poor": 1.0, "moody": 0.95, "moody's": 0.95,
+    "fitch": 0.95, "liberum": 0.85, "austin": 0.80,
 }
 
 COORDENADOR_PESO = {
-    "btg": 100, "xp": 95, "itaú": 90, "bradesco": 85,
+    "btg": 100, "xp": 95, "itaÃº": 90, "bradesco": 85,
     "santander": 80, "genial": 70,
 }
 
 
-def calcular_rating_pontos(rating: Optional[str]) -> float:
+PESOS_FII = {
+    "yield": 0.22,
+    "desconto_tela": 0.16,
+    "p_vp": 0.14,
+    "tamanho": 0.14,
+    "liquidez": 0.12,
+    "prazo_reserva": 0.08,
+    "gestor": 0.06,
+    "origem": 0.04,
+    "qualidade": 0.04,
+}
+
+
+def _float_from(oferta: Dict[str, Any], *keys: str) -> Optional[float]:
+    meta = oferta.get("metadata", {}) or {}
+    for key in keys:
+        value = oferta.get(key)
+        if value in (None, ""):
+            value = meta.get(key)
+        if value in (None, ""):
+            continue
+        try:
+            return float(str(value).replace("%", "").replace(",", "."))
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _score_faixa(valor: Optional[float], faixas: list[tuple[float, float]], default: float = 50) -> float:
+    if valor is None:
+        return default
+    for limite, pontos in faixas:
+        if valor >= limite:
+            return pontos
+    return 0
+
+
+def calcular_score_fii(oferta: Dict[str, Any]) -> Dict[str, Any]:
+    dy = _float_from(oferta, "dividend_yield", "dy", "yield")
+    p_vp = _float_from(oferta, "p_vp", "pvp")
+    patrimonio = _float_from(oferta, "patrimonio_mm", "patrimonio")
+    liquidez = _float_from(oferta, "liquidez_diaria_mm", "liquidez_mm")
+    preco_oferta = _float_from(oferta, "preco_oferta")
+    preco_tela = _float_from(oferta, "preco_tela", "preco_mercado")
+    desconto = _float_from(oferta, "desconto_premio_tela_pct")
+
+    if desconto is None and preco_oferta and preco_tela:
+        desconto = round((preco_tela - preco_oferta) / preco_tela * 100, 2)
+
+    yield_pts = _score_faixa(dy, [(14, 100), (12, 85), (10, 70), (8, 55), (6, 40)], default=45)
+    desconto_pts = _score_faixa(desconto, [(5, 100), (2, 80), (0, 55), (-3, 35)], default=50)
+
+    if p_vp is None:
+        pvp_pts = 50
+    elif p_vp <= 0.90:
+        pvp_pts = 100
+    elif p_vp <= 1.00:
+        pvp_pts = 80
+    elif p_vp <= 1.08:
+        pvp_pts = 55
+    elif p_vp <= 1.15:
+        pvp_pts = 35
+    else:
+        pvp_pts = 15
+
+    tamanho_pts = _score_faixa(patrimonio, [(3000, 100), (1500, 85), (750, 70), (300, 50), (100, 30)], default=45)
+    liquidez_pts = _score_faixa(liquidez, [(10, 100), (5, 85), (2, 65), (1, 45), (0.2, 25)], default=40)
+
+    meta = oferta.get("metadata", {}) or {}
+    prazo_reserva_dias = oferta.get("prazo_reserva_dias") or meta.get("prazo_reserva_dias")
+    prazo_reserva_pts = _score_faixa(prazo_reserva_dias, [(21, 100), (14, 80), (7, 60), (3, 35), (1, 20)], default=50)
+
+    gestor_pts = 75 if oferta.get("gestor") or meta.get("gestor") else 45
+    coordenador = oferta.get("coordenador", "") or ""
+    origem_pts = 50
+    for chave, pts in COORDENADOR_PESO.items():
+        if chave in coordenador.lower():
+            origem_pts = pts
+            break
+
+    campos_criticos = [dy, p_vp, patrimonio, liquidez, preco_oferta or preco_tela]
+    preenchidos = sum(v is not None for v in campos_criticos)
+    qualidade_pts = preenchidos / len(campos_criticos) * 100
+
+    score_total = (
+        yield_pts * PESOS_FII["yield"]
+        + desconto_pts * PESOS_FII["desconto_tela"]
+        + pvp_pts * PESOS_FII["p_vp"]
+        + tamanho_pts * PESOS_FII["tamanho"]
+        + liquidez_pts * PESOS_FII["liquidez"]
+        + prazo_reserva_pts * PESOS_FII["prazo_reserva"]
+        + gestor_pts * PESOS_FII["gestor"]
+        + origem_pts * PESOS_FII["origem"]
+        + qualidade_pts * PESOS_FII["qualidade"]
+    )
+
+    confidence = max(0.0, min(1.0, 0.35 + preenchidos * 0.12 + (0.1 if oferta.get("codigo") else 0)))
+    if preenchidos < 2:
+        score_total = min(score_total, 45)
+
+    decomposicao = {
+        "yield": round(yield_pts * PESOS_FII["yield"], 1),
+        "desconto_tela": round(desconto_pts * PESOS_FII["desconto_tela"], 1),
+        "p_vp": round(pvp_pts * PESOS_FII["p_vp"], 1),
+        "tamanho": round(tamanho_pts * PESOS_FII["tamanho"], 1),
+        "liquidez": round(liquidez_pts * PESOS_FII["liquidez"], 1),
+        "prazo_reserva": round(prazo_reserva_pts * PESOS_FII["prazo_reserva"], 1),
+        "gestor": round(gestor_pts * PESOS_FII["gestor"], 1),
+        "origem": round(origem_pts * PESOS_FII["origem"], 1),
+        "qualidade": round(qualidade_pts * PESOS_FII["qualidade"], 1),
+    }
+
+    return {
+        "score_total": round(score_total, 1),
+        "score_confianca": round(confidence, 2),
+        "qualidade_dados": "alta" if confidence >= 0.8 else "media" if confidence >= 0.55 else "baixa",
+        "decomposicao": decomposicao,
+        "componentes": {
+            "premio_curva": yield_pts,
+            "rating_pts": 0,
+            "garantia_pts": 0,
+            "liquidez_pts": liquidez_pts,
+            "volume_pts": tamanho_pts,
+            "lastro_pts": 0,
+            "issuer_presenca_pts": gestor_pts,
+            "duration_pts": 50,
+            "timing_pts": prazo_reserva_pts,
+            "origem_pts": origem_pts,
+            "complexidade_pts": qualidade_pts,
+            "prazo_reserva_pts": prazo_reserva_pts,
+            "rating_agencia_pts": 0,
+        },
+        "spread_bps": None,
+        "rating": oferta.get("rating"),
+        "taxa_observada": dy is not None,
+        "fii_metricas": {
+            "dividend_yield": dy,
+            "p_vp": p_vp,
+            "patrimonio_mm": patrimonio,
+            "liquidez_diaria_mm": liquidez,
+            "desconto_premio_tela_pct": desconto,
+        },
+    }
+
+
+def _normalizar_rating_por_agencia(rating_str: str, agencia: str = "") -> str:
+    if not rating_str:
+        return ""
+    r = rating_str.upper().strip()
+    ag = agencia.lower().strip()
+    if "moody" in ag:
+        mapa = {"AAA": "AAA", "AA": "AA", "A": "A", "BAA": "BBB", "BA": "BB", "B": "B", "CAA": "CCC", "CA": "CC", "C": "C", "D": "D"}
+        for mk, mv in mapa.items():
+            if r.startswith(mk):
+                return mv
+    return r
+
+
+def calcular_rating_pontos(rating: Optional[str], agencia: str = "") -> float:
     if not rating:
         return 0
-    r = rating.upper().strip()
+    r = _normalizar_rating_por_agencia(rating, agencia)
     for chave, pts in RATING_PONTOS.items():
         if r == chave or r.startswith(chave):
             return pts
@@ -67,12 +232,17 @@ def calcular_score(
     normalizado: Optional[Dict[str, Any]] = None,
     contexto_macro: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    if (oferta.get("produto", "") or "").lower() == "fii":
+        return calcular_score_fii(oferta)
+
     premio_curva = 0.0
     spread = None
+    taxa_observada = bool(oferta.get("taxa_raw"))
     if normalizado:
         spread = normalizado.get("spread_bps")
+        taxa_observada = bool(normalizado.get("taxa_observada", taxa_observada))
 
-    if spread is not None:
+    if spread is not None and taxa_observada:
         if spread > 100:
             premio_curva = 100
         elif spread > 50:
@@ -87,9 +257,21 @@ def calcular_score(
             premio_curva = 0
 
     rating_str = oferta.get("rating")
-    rating_pts = calcular_rating_pontos(rating_str)
+    agencia_rating = oferta.get("agencia_rating", oferta.get("rating_agencia", ""))
+    rating_pts = calcular_rating_pontos(rating_str, agencia_rating)
+    agencia_mult = 1.0
+    for nome_ag, mult in AGENCIA_PESO.items():
+        if nome_ag in agencia_rating.lower():
+            agencia_mult = mult
+            break
+    if not rating_str:
+        agencia_mult = 1.0
+    rating_agencia_pts = rating_pts * agencia_mult if rating_str else 50
 
-    garantia = oferta.get("garantias", "")
+    garantia = oferta.get("garantias") or oferta.get("garantia") or ""
+    if not garantia:
+        meta = oferta.get("metadata", {}) or {}
+        garantia = meta.get("garantias", meta.get("garantia", ""))
     garantia_pts = calcular_garantia_pontos(garantia)
 
     produto = oferta.get("produto", "").lower()
@@ -110,7 +292,7 @@ def calcular_score(
                 timing_pts = 50
             else:
                 timing_pts = 30
-        if "acomodação" in regime or "afrouxamento" in regime:
+        if "acomodaÃ§Ã£o" in regime or "afrouxamento" in regime:
             timing_pts = min(timing_pts + 15, 100)
         elif "aperto" in regime:
             timing_pts = max(timing_pts - 10, 0)
@@ -124,55 +306,164 @@ def calcular_score(
 
     complexidade_pts = 80.0
     erro_count = len(oferta.get("erros", [])) if isinstance(oferta.get("erros"), list) else 0
+    if not taxa_observada:
+        complexidade_pts = 25
     if erro_count > 3:
         complexidade_pts = 40
     elif erro_count > 1:
         complexidade_pts = 60
+
+    volume_mm = oferta.get("volume_mm")
+    if volume_mm is not None:
+        if volume_mm >= 500:
+            volume_pts = 100
+        elif volume_mm >= 200:
+            volume_pts = 80
+        elif volume_mm >= 100:
+            volume_pts = 60
+        elif volume_mm >= 50:
+            volume_pts = 40
+        elif volume_mm > 0:
+            volume_pts = 20
+        else:
+            volume_pts = 0
+    else:
+        volume_pts = 50
+
+    issuer_presenca_pts = oferta.get("issuer_presenca_pts", 50)
+
+    lastro_pts = 30
+    if "real" in garantia.lower():
+        lastro_pts = 100
+    elif "fidejussoria" in garantia.lower() or "flutuante" in garantia.lower():
+        lastro_pts = 70
+    elif garantia.strip():
+        lastro_pts = 50
+    lastro_pts = oferta.get("lastro_pts", lastro_pts)
+
+    prazo_meses = oferta.get("prazo_meses")
+    if normalizado:
+        prazo_meses = normalizado.get("prazo_meses", prazo_meses)
+    if prazo_meses is not None:
+        if prazo_meses >= 120:
+            duration_pts = 30
+        elif prazo_meses >= 60:
+            duration_pts = 50
+        elif prazo_meses >= 36:
+            duration_pts = 70
+        elif prazo_meses >= 12:
+            duration_pts = 90
+        elif prazo_meses >= 3:
+            duration_pts = 100
+        else:
+            duration_pts = 50
+    else:
+        duration_pts = 50
+
+    meta = oferta.get("metadata", {}) or {}
+    prazo_reserva_dias = oferta.get("prazo_reserva_dias") or meta.get("prazo_reserva_dias")
+    if prazo_reserva_dias is not None:
+        if prazo_reserva_dias >= 30:
+            prazo_reserva_pts = 100
+        elif prazo_reserva_dias >= 14:
+            prazo_reserva_pts = 80
+        elif prazo_reserva_dias >= 7:
+            prazo_reserva_pts = 60
+        elif prazo_reserva_dias >= 3:
+            prazo_reserva_pts = 40
+        elif prazo_reserva_dias > 0:
+            prazo_reserva_pts = 20
+        else:
+            prazo_reserva_pts = 0
+    else:
+        prazo_reserva_pts = oferta.get("prazo_reserva_pts", 50)
 
     score_total = (
         premio_curva * PESOS["premio_curva"]
         + rating_pts * PESOS["rating"]
         + garantia_pts * PESOS["garantia"]
         + liquidez_pts * PESOS["liquidez"]
+        + volume_pts * PESOS["volume"]
+        + lastro_pts * PESOS["lastro"]
+        + issuer_presenca_pts * PESOS["issuer_presenca"]
+        + duration_pts * PESOS["duration"]
         + timing_pts * PESOS["timing"]
         + origem_pts * PESOS["origem"]
         + complexidade_pts * PESOS["complexidade"]
+        + prazo_reserva_pts * PESOS["prazo_reserva"]
+        + rating_agencia_pts * PESOS["rating_agencia"]
     )
 
     confidence_score = 1.0
+    is_taxa_estimada = oferta.get("is_taxa_estimada", False)
+    is_spread_estimado = oferta.get("is_spread_estimado", False)
+
     if not oferta.get("codigo"):
         confidence_score -= 0.2
-    if not oferta.get("taxa_raw"):
+    if not taxa_observada:
+        confidence_score -= 0.45
+    if is_taxa_estimada or is_spread_estimado:
         confidence_score -= 0.3
     if not oferta.get("vencimento"):
-        confidence_score -= 0.15
+        confidence_score -= 0.3
+    if not rating_str:
+        confidence_score -= 0.10
+    if not oferta.get("coordenador"):
+        confidence_score -= 0.05
     if erro_count > 0:
         confidence_score -= 0.1 * min(erro_count, 5)
     confidence_score = max(0.0, confidence_score)
+
+    # PenalizaÃ§Ãµes severas no score total
+    if not taxa_observada or is_taxa_estimada:
+        score_total = min(score_total, 25.0)
+    if not oferta.get("vencimento"):
+        score_total = min(score_total, 35.0)
+    if confidence_score < 0.4:
+        score_total = min(score_total, 40.0)
 
     decomposicao = {
         "premio_curva": round(premio_curva * PESOS["premio_curva"], 1),
         "rating": round(rating_pts * PESOS["rating"], 1),
         "garantia": round(garantia_pts * PESOS["garantia"], 1),
         "liquidez": round(liquidez_pts * PESOS["liquidez"], 1),
+        "volume": round(volume_pts * PESOS["volume"], 1),
+        "lastro": round(lastro_pts * PESOS["lastro"], 1),
+        "issuer_presenca": round(issuer_presenca_pts * PESOS["issuer_presenca"], 1),
+        "duration": round(duration_pts * PESOS["duration"], 1),
         "timing": round(timing_pts * PESOS["timing"], 1),
         "origem": round(origem_pts * PESOS["origem"], 1),
         "complexidade": round(complexidade_pts * PESOS["complexidade"], 1),
+        "prazo_reserva": round(prazo_reserva_pts * PESOS["prazo_reserva"], 1),
+        "rating_agencia": round(rating_agencia_pts * PESOS["rating_agencia"], 1),
     }
+    qualidade_dados = "alta"
+    if confidence_score < 0.55:
+        qualidade_dados = "baixa"
+    elif confidence_score < 0.8:
+        qualidade_dados = "media"
 
     return {
         "score_total": round(score_total, 1),
         "score_confianca": round(confidence_score, 2),
+        "qualidade_dados": qualidade_dados,
         "decomposicao": decomposicao,
         "componentes": {
             "premio_curva": premio_curva,
             "rating_pts": rating_pts,
             "garantia_pts": garantia_pts,
             "liquidez_pts": liquidez_pts,
+            "volume_pts": volume_pts,
+            "lastro_pts": lastro_pts,
+            "issuer_presenca_pts": issuer_presenca_pts,
+            "duration_pts": duration_pts,
             "timing_pts": timing_pts,
             "origem_pts": origem_pts,
             "complexidade_pts": complexidade_pts,
+            "prazo_reserva_pts": prazo_reserva_pts,
+            "rating_agencia_pts": rating_agencia_pts,
         },
         "spread_bps": spread,
         "rating": rating_str,
+        "taxa_observada": taxa_observada,
     }

@@ -1,11 +1,11 @@
 """
-Coletor BCB corrigido.
-Fix Focus: remove filtro de data que causava 400 Bad Request no OData.
-Fix SGS: usa sempre 365 dias para séries mensais.
+Coletor BCB com fallback HTTP.
+Usa bcb.sgs (thread) com fallback para API pública do BCB via HTTP.
 """
 from __future__ import annotations
 from typing import Optional, Dict
 from datetime import date, timedelta
+import asyncio
 import logging
 import httpx
 import pandas as pd
@@ -21,10 +21,22 @@ SGS_SERIES = {
     "igpm_mensal":  189,
 }
 
+SGS_HTTP = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.{}/dados?formato=json"
+
 FOCUS_BASE = (
     "https://olinda.bcb.gov.br/olinda/servico/Expectativas"
     "/versao/v1/odata"
 )
+
+
+def _sgs_para_series(resp_json: list) -> pd.Series:
+    vals = []
+    for item in resp_json:
+        try:
+            vals.append(float(item.get("valor", 0)))
+        except (ValueError, TypeError):
+            continue
+    return pd.Series(vals, name="valor")
 
 
 class BCBCollector:
@@ -39,7 +51,7 @@ class BCBCollector:
         data_fim_macro    = date.today()
         data_inicio_macro = data_fim_macro - timedelta(days=self.LOOKBACK_DIAS)
 
-        series = self._fetch_series(data_inicio_macro, data_fim_macro)
+        series = await self._fetch_series(data_inicio_macro, data_fim_macro)
 
         resultado = {
             "series":       series,
@@ -64,10 +76,23 @@ class BCBCollector:
         return resultado
 
     # ------------------------------------------------------------------ #
-    # SGS                                                                  #
+    # SGS — tenta bcb.sgs (thread), fallback HTTP assíncrono              #
     # ------------------------------------------------------------------ #
 
-    def _fetch_series(self, inicio: date, fim: date) -> Dict[str, pd.Series]:
+    async def _fetch_series(self, inicio: date, fim: date) -> Dict[str, pd.Series]:
+        series: Dict[str, pd.Series] = await asyncio.to_thread(
+            self._fetch_series_sgs, inicio, fim
+        )
+
+        faltando = [n for n in SGS_SERIES if n not in series]
+        if faltando:
+            logger.info(f"[BCB] Fallback HTTP para: {faltando}")
+            http_series = await self._fetch_series_http(inicio, fim, faltando)
+            series.update(http_series)
+
+        return series
+
+    def _fetch_series_sgs(self, inicio: date, fim: date) -> Dict[str, pd.Series]:
         series: Dict[str, pd.Series] = {}
         try:
             df = sgs.get(
@@ -81,7 +106,7 @@ class BCBCollector:
                     if not s.empty:
                         series[nome] = s
         except Exception as e:
-            logger.warning(f"[BCB] Falha bloco SGS: {e} — tentando individualmente")
+            logger.warning(f"[BCB] Falha bloco SGS: {e}")
 
         for nome, codigo in SGS_SERIES.items():
             if nome in series:
@@ -95,8 +120,36 @@ class BCBCollector:
                 if not df.empty:
                     series[nome] = df.iloc[:, 0].dropna()
             except Exception as e:
-                logger.debug(f"[BCB] Série {nome} indisponível: {e}")
+                logger.debug(f"[BCB] Série {nome} indisponível SGS: {e}")
 
+        return series
+
+    async def _fetch_series_http(
+        self, inicio: date, fim: date, nomes: list[str]
+    ) -> Dict[str, pd.Series]:
+        series: Dict[str, pd.Series] = {}
+        inicio_str = inicio.strftime("%d/%m/%Y")
+        fim_str = fim.strftime("%d/%m/%Y")
+        async with httpx.AsyncClient(timeout=15) as client:
+            for nome in nomes:
+                codigo = SGS_SERIES[nome]
+                url = SGS_HTTP.format(codigo)
+                for tentativa in range(3):
+                    try:
+                        resp = await client.get(
+                            url,
+                            params={"dataInicial": inicio_str, "dataFinal": fim_str},
+                        )
+                        if resp.status_code == 200:
+                            dados = resp.json()
+                            if dados:
+                                s = _sgs_para_series(dados)
+                                if not s.empty:
+                                    series[nome] = s
+                            break
+                    except Exception as e:
+                        logger.debug(f"[BCB] HTTP {nome} (tentativa {tentativa+1}): {e}")
+                    await asyncio.sleep(2 ** tentativa)
         return series
 
     # ------------------------------------------------------------------ #
@@ -105,51 +158,51 @@ class BCBCollector:
 
     async def _fetch_focus(self) -> Dict:
         focus = {}
-        async with httpx.AsyncClient(timeout=30) as client:
-            for tentativa_filtro in (True, False):
-                f = "Indicador eq 'IPCA'" + (" and Suavizado eq 'S'" if tentativa_filtro else "")
-                focus["ipca"] = await self._odata(client, "ExpectativasMercadoAnuais",
-                    filtro=f, campos="Indicador,Data,Media,Mediana,DataReferencia", top=8)
-                if focus["ipca"]:
-                    break
+        async with httpx.AsyncClient(timeout=15) as client:
+            from datetime import datetime
+            ano_atual = str(datetime.now().year)
+            focus["selic"] = await self._odata(client, "ExpectativasMercadoSelic",
+                filtro=f"contains(Reuniao,'{ano_atual}')",
+                campos="Indicador,Data,Reuniao,Media,Mediana", top=6)
+            if not focus.get("selic"):
+                focus["selic"] = await self._odata(client, "ExpectativasMercadoSelic",
+                    filtro=None, campos="Indicador,Data,Reuniao,Media,Mediana", top=6)
 
-            for tentativa_filtro in (True, False):
-                f = "Indicador eq 'IGP-M'" + (" and Suavizado eq 'S'" if tentativa_filtro else "")
-                focus["igpm"] = await self._odata(client, "ExpectativasMercadoAnuais",
-                    filtro=f, campos="Indicador,Data,Media,Mediana,DataReferencia", top=4)
-                if focus["igpm"]:
-                    break
+            focus["ipca"] = await self._odata(client, "ExpectativasMercadoInflacao12Meses",
+                filtro="contains(Indicador,'IPCA')",
+                campos="Indicador,Data,Media,Mediana", top=6, orderby="Data desc")
 
-            focus["selic"] = await self._odata(client, "ExpectativasMercadoReuniaoCopom",
-                filtro=None, campos="Data,Reuniao,Media,Mediana", top=6)
-
-        logger.info(
-            f"[BCB] Focus: IPCA={len(focus.get('ipca',[]))} obs, "
-            f"SELIC={len(focus.get('selic',[]))} obs"
-        )
+        n_selic = len(focus.get("selic", []))
+        n_ipca = len(focus.get("ipca", []))
+        logger.info(f"[BCB] Focus: SELIC={n_selic} obs, IPCA={n_ipca} obs")
         return focus
 
     async def _odata(
         self, client: httpx.AsyncClient,
         endpoint: str, filtro: Optional[str],
-        campos: str, top: int = 5,
+        campos: str, top: int = 5, orderby: str = "",
     ) -> list:
         params = {
             "$top":     str(top),
-            "$orderby": "Data desc",
             "$format":  "json",
             "$select":  campos,
         }
+        if orderby:
+            params["$orderby"] = orderby
         if filtro:
             params["$filter"] = filtro
 
-        try:
-            resp = await client.get(f"{FOCUS_BASE}/{endpoint}", params=params)
-            if resp.status_code == 200:
-                return resp.json().get("value", [])
-            logger.debug(f"[BCB Focus] {endpoint}: HTTP {resp.status_code}")
-        except Exception as e:
-            logger.debug(f"[BCB Focus] {endpoint}: {e}")
+        for tentativa in range(3):
+            try:
+                resp = await client.get(f"{FOCUS_BASE}/{endpoint}", params=params)
+                if resp.status_code == 200:
+                    return resp.json().get("value", [])
+                logger.debug(f"[BCB Focus] {endpoint}: HTTP {resp.status_code} (tentativa {tentativa+1}/3)")
+                if resp.status_code != 503:
+                    break
+            except Exception as e:
+                logger.debug(f"[BCB Focus] {endpoint}: {e} (tentativa {tentativa+1}/3)")
+            await asyncio.sleep(2 ** tentativa)
         return []
 
     # ------------------------------------------------------------------ #
@@ -171,17 +224,23 @@ class BCBCollector:
 
     def _selic_proxima(self, focus: Dict) -> float:
         try:
-            r = focus.get("selic", [])
-            return round(float(r[0].get("Mediana") or 0), 2) if r else 0.0
+            for r in focus.get("selic", []):
+                if r.get("Indicador") != "Selic":
+                    continue
+                v = r.get("Mediana") or r.get("Media")
+                if v:
+                    return round(float(v), 2)
         except Exception:
-            return 0.0
+            pass
+        return 0.0
 
     def _ipca_focus(self, focus: Dict) -> float:
         try:
             for r in focus.get("ipca", []):
-                v = r.get("Media")
-                if v:
-                    return round(float(v), 2)
+                if r.get("Indicador") == "IPCA":
+                    v = r.get("Media") or r.get("Mediana")
+                    if v:
+                        return round(float(v), 2)
         except Exception:
             pass
         return 0.0

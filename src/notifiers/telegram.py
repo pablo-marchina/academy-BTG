@@ -9,9 +9,14 @@ from ..config import settings
 logger = logging.getLogger(__name__)
 
 
+ALTERAR_TOKEN_PLACEHOLDER = {"seu_bot_token", "seu_chat_id", "YOUR_BOT_TOKEN", "YOUR_CHAT_ID"}
+
 def enviar_mensagem(texto: str) -> bool:
     if not settings.TELEGRAM_BOT_TOKEN or not settings.TELEGRAM_CHAT_ID:
         logger.warning("[Telegram] Token ou chat_id não configurados")
+        return False
+    if settings.TELEGRAM_BOT_TOKEN in ALTERAR_TOKEN_PLACEHOLDER:
+        logger.debug("[Telegram] Token é placeholder — pulando envio")
         return False
 
     url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage"

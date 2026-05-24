@@ -4,6 +4,7 @@ from typing import Dict, Any, List
 
 from .telegram import alertar_melhores_ofertas, formatar_alerta_oferta, enviar_mensagem
 from .slack import enviar_alerta_slack
+from .whatsapp import alertar_via_whatsapp
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,9 @@ def alertar_todos_canais(
                     s = scores[i]["score_total"] if i < len(scores) else 0
                     if s >= threshold and enviar_alerta_slack(oferta, s):
                         n += 1
+                resultados[canal] = n
+            elif canal == "whatsapp":
+                n = alertar_via_whatsapp(ofertas[:limite], [s.get("score_total") for s in scores[:limite]])
                 resultados[canal] = n
         except Exception as e:
             logger.error(f"[MultiChannel] Erro no canal {canal}: {e}")

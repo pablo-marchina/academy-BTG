@@ -35,14 +35,22 @@ def _carregar_dados():
         ofertas = session.query(Oferta).filter(
             Oferta.score_atratividade.isnot(None),
             Oferta.spread_curva_bps.isnot(None),
+            Oferta.is_taxa_estimada.isnot(True),
+            Oferta.is_rating_estimado.isnot(True),
+            Oferta.is_spread_estimado.isnot(True),
         ).all()
-        data = [{
-            "spread_bps": o.spread_curva_bps or 0,
-            "rating_num": _rating_num(o.rating),
-            "volume_mm": o.volume_mm or 0,
-            "score": o.score_atratividade or 50,
-            "produto": o.produto or "",
-        } for o in ofertas]
+        data = []
+        for o in ofertas:
+            spread = o.spread_curva_bps
+            rating = _rating_num(o.rating)
+            produto = o.produto or ""
+            data.append({
+                "spread_bps": spread,
+                "rating_num": rating,
+                "volume_mm": o.volume_mm or 0,
+                "score": o.score_atratividade or 50,
+                "produto": produto,
+            })
         return pd.DataFrame(data)
     finally:
         session.close()
@@ -130,6 +138,8 @@ def prever_xgboost(oferta: Dict[str, Any]) -> Dict[str, Any]:
     for feat in _features_xgb:
         if feat.startswith("prod_"):
             row[feat] = 1 if feat == f"prod_{oferta.get('produto', '')}" else 0
+        elif feat not in row:
+            row[feat] = 0
 
     X_pred = pd.DataFrame([row])[_features_xgb]
     score = float(_modelo_xgb.predict(X_pred)[0])

@@ -1,9 +1,12 @@
 from __future__ import annotations
 import os
 import json
+import logging
 import secrets
 from pathlib import Path
 from fastapi import Request, HTTPException, Security
+
+logger = logging.getLogger(__name__)
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from typing import Optional, Set
 
@@ -29,8 +32,8 @@ def _carregar_chaves():
                 for k in dados:
                     if isinstance(k, str) and k.strip():
                         chaves.add(k.strip())
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"[Auth] Erro ao carregar API keys: {e}")
 
     if not chaves:
         default_key = secrets.token_hex(16)

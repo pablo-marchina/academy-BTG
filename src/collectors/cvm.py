@@ -17,6 +17,16 @@ from ..config import settings
 
 logger = logging.getLogger(__name__)
 
+
+def normalizar_url(url: str) -> str:
+    url = url.replace("\\", "/")
+    if url.startswith("https:/") and not url.startswith("https://"):
+        url = "https://" + url[7:]
+    elif url.startswith("http:/") and not url.startswith("http://"):
+        url = "http://" + url[6:]
+    return url
+
+
 ASSUNTOS_EMISSAO = [
     "emissão de debêntures", "emissão de cri", "emissão de cra",
     "emissão de nota", "oferta pública", "prospecto definitivo",
@@ -86,27 +96,26 @@ class CVMCollector:
     # ------------------------------------------------------------------ #
 
     async def _listar_arquivos_ipe(self) -> List[str]:
-        """Faz fetch do índice do diretório e extrai nomes de arquivos CSV."""
+        """Faz fetch do índice do diretório e extrai nomes de arquivos ZIP."""
         try:
             resp = await self.client.get(IPE_DIR)
             if resp.status_code == 200:
-                nomes = re.findall(r'href="(ipe_cia_aberta[^"]+\.csv)"', resp.text)
+                nomes = re.findall(r'href="(ipe_cia_aberta[^"]+\.zip)"', resp.text)
                 if nomes:
-                    logger.debug(f"[CVM] Arquivos disponíveis: {nomes}")
-                    return nomes
-            # Fallback: tenta nomes convencionais dos últimos 2 anos
+                    logger.debug(f"[CVM] Arquivos ZIP disponíveis: {nomes}")
+                    return sorted(nomes)
             logger.warning(f"[CVM] Diretório retornou {resp.status_code} — usando nomes padrão")
         except Exception as e:
             logger.warning(f"[CVM] Falha ao listar diretório: {e} — usando nomes padrão")
 
         ano = date.today().year
         return [
-            f"ipe_cia_aberta_{ano}.csv",
-            f"ipe_cia_aberta_{ano - 1}.csv",
+            f"ipe_cia_aberta_{ano}.zip",
+            f"ipe_cia_aberta_{ano - 1}.zip",
         ]
 
     # ------------------------------------------------------------------ #
-    # Leitura do CSV                                                       #
+    # Leitura do CSV (via ZIP ou direto)                                    #
     # ------------------------------------------------------------------ #
 
     async def _fetch_ipe_csv(
@@ -122,40 +131,53 @@ class CVMCollector:
                 return []
             resp.raise_for_status()
 
+            conteudo = resp.content
+            if nome_arquivo.endswith(".zip"):
+                import zipfile
+                with zipfile.ZipFile(io.BytesIO(conteudo)) as z:
+                    csv_nomes = [n for n in z.namelist() if n.endswith(".csv")]
+                    if not csv_nomes:
+                        return []
+                    csv_nome = csv_nomes[0]
+                    with z.open(csv_nome) as f:
+                        texto = f.read().decode("latin-1")
+            else:
+                texto = resp.text
+
             df = pd.read_csv(
-                io.StringIO(resp.text),
+                io.StringIO(texto),
                 sep=";", encoding="latin-1",
                 dtype=str, on_bad_lines="skip",
             )
             df.columns = [c.strip().upper() for c in df.columns]
 
-            if "DT_RECEP" in df.columns:
-                df["DT_RECEP"] = pd.to_datetime(
-                    df["DT_RECEP"], errors="coerce", dayfirst=True
+            if "DATA_ENTREGA" in df.columns:
+                df["DATA_ENTREGA"] = pd.to_datetime(
+                    df["DATA_ENTREGA"], errors="coerce", format="%Y-%m-%d"
                 )
-                df = df[df["DT_RECEP"] >= pd.Timestamp(data_inicio)]
+                df = df[df["DATA_ENTREGA"] >= pd.Timestamp(data_inicio)]
 
-            if "DS_ASSUNTO" not in df.columns:
+            if "ASSUNTO" not in df.columns:
                 return []
 
-            mask = df["DS_ASSUNTO"].str.lower().str.contains(
+            mask = df["ASSUNTO"].str.lower().str.contains(
                 "|".join(ASSUNTOS_EMISSAO), na=False
             )
             df_f = df[mask]
             logger.info(f"[CVM] {nome_arquivo}: {len(df_f)} docs de emissão (de {len(df)} total)")
 
             for _, row in df_f.iterrows():
-                url_doc = str(row.get("LINK_DOC", "") or "").strip()
-                emissor  = str(row.get("DENOM_CIA", "") or "").strip()
+                url_doc = normalizar_url(str(row.get("LINK_DOWNLOAD", "") or "").strip())
+                emissor  = str(row.get("NOME_COMPANHIA", "") or "").strip()
                 if not url_doc or not emissor:
                     continue
-                dt = row.get("DT_RECEP")
+                dt = row.get("DATA_ENTREGA")
                 documentos.append(RawDocument(
                     url           = url_doc,
                     caminho_local = None,
-                    tipo          = self._tipo(str(row.get("DS_ASSUNTO", ""))),
+                    tipo          = self._tipo(str(row.get("ASSUNTO", ""))),
                     emissor       = emissor,
-                    codigo_oferta = str(row.get("CNPJ_CIA", "") or ""),
+                    codigo_oferta = str(row.get("CNPJ_COMPANHIA", row.get("CODIGO_CVM", "")) or ""),
                     data_documento= dt.strftime("%Y-%m-%d") if pd.notna(dt) else "",
                     fonte         = "cvm",
                     metadata      = row.to_dict(),
@@ -188,7 +210,9 @@ class CVMCollector:
         try:
             resp = await self.client.get(url, timeout=90.0)
             resp.raise_for_status()
-            if "pdf" not in resp.headers.get("content-type", "").lower():
+            ct = resp.headers.get("content-type", "").lower()
+            if "pdf" not in ct and not url.lower().endswith(".pdf") and len(resp.content) < 100:
+                logger.debug(f"[CVM] Pulando {url} (type={ct}, size={len(resp.content)})")
                 return None
             self.pdf_dir.mkdir(parents=True, exist_ok=True)
             caminho.write_bytes(resp.content)
@@ -216,5 +240,14 @@ class CVMCollector:
         if "fato relevante" in a: return "fato_relevante"
         return "documento_emissao"
 
-    async def __aenter__(self): return self
-    async def __aexit__(self, *a): await self.client.aclose()
+    async def __aenter__(self):
+        if not getattr(self, 'client', None) or getattr(self.client, 'is_closed', True):
+            self.client = httpx.AsyncClient(
+                timeout=httpx.Timeout(60.0, connect=15.0),
+                headers=HEADERS,
+                follow_redirects=True,
+            )
+        return self
+    async def __aexit__(self, *a):
+        if not getattr(self.client, 'is_closed', True):
+            await self.client.aclose()

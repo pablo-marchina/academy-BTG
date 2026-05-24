@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from datetime import date
 from pydantic import BaseModel, Field
 
@@ -43,4 +43,5 @@ class ExtracaoResult(BaseModel):
     texto_amostra: str = ""
     tamanho_texto: int = 0
     extraido: ProspectoExtraido = Field(default_factory=ProspectoExtraido)
+    evidencias: Dict[str, Any] = Field(default_factory=dict)
     sucesso: bool = False

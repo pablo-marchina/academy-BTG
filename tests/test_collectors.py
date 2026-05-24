@@ -1,4 +1,4 @@
-"""Testes para coletores."""
+﻿"""Testes para coletores."""
 import pytest
 from unittest.mock import patch, AsyncMock
 
@@ -39,18 +39,57 @@ class TestSecuritizadoras:
         assert c._extrair_taxa("1,5x CDI") == "1,5x CDI"
 
 
-class TestBenchmark:
-    def test_comparar_sem_curvas(self):
-        from src.collectors.benchmark_anbima import comparar_com_benchmark
-        r = comparar_com_benchmark({})
-        assert r["benchmark"] is None
+class TestIndicadoresFII:
+    def test_parse_indicadores_fii_html_normaliza_numeros_brasileiros(self):
+        from src.collectors.fii_indicadores import parse_indicadores_fii_html
 
-    def test_comparar_com_curva(self):
-        from src.collectors.benchmark_anbima import comparar_com_benchmark
-        curvas = {"di_pre": {12: 14.0}}
-        r = comparar_com_benchmark(
-            {"produto": "debenture", "indexador": "CDI", "taxa_raw": "15.35", "vencimento": "2030-01-01"},
-            curvas,
+        html = """
+        <table>
+            <tr>
+                <th>Papel</th><th>Segmento</th><th>Dividend Yield</th>
+                <th>P/VP</th><th>Patrimonio</th><th>Liquidez diaria</th><th>Cotacao</th>
+            </tr>
+            <tr>
+                <td>BTLG11</td><td>Logistica</td><td>9,84%</td>
+                <td>0,94</td><td>R$ 4,20 bi</td><td>R$ 8,50 mi</td><td>R$ 101,20</td>
+            </tr>
+        </table>
+        """
+
+        indicadores = parse_indicadores_fii_html(html)
+
+        assert indicadores["BTLG11"].segmento_fii == "Logistica"
+        assert indicadores["BTLG11"].dividend_yield == pytest.approx(0.0984)
+        assert indicadores["BTLG11"].p_vp == pytest.approx(0.94)
+        assert indicadores["BTLG11"].patrimonio_mm == pytest.approx(4200)
+        assert indicadores["BTLG11"].liquidez_diaria_mm == pytest.approx(8.5)
+        assert indicadores["BTLG11"].preco_tela == pytest.approx(101.2)
+
+    def test_enriquecer_ofertas_fii_preserva_dados_existentes(self):
+        from src.collectors.fii_indicadores import IndicadorFII, enriquecer_ofertas_fii
+        from src.models.raw import RawOffer
+
+        oferta = RawOffer(
+            id="oferta-1",
+            fonte="teste",
+            produto="fii",
+            codigo="BTLG11",
+            emissor="BTLG11",
+            metadata={"ticker": "BTLG11", "p_vp": 0.91},
         )
-        assert r["taxa_curva"] == 14.0
-        assert r["premio_bps"] == 135.0
+        indicadores = {
+            "BTLG11": IndicadorFII(
+                ticker="BTLG11",
+                segmento_fii="Logistica",
+                patrimonio_mm=4200,
+                dividend_yield=0.0984,
+                p_vp=0.94,
+                liquidez_diaria_mm=8.5,
+            )
+        }
+
+        enriquecida = enriquecer_ofertas_fii([oferta], indicadores)[0]
+
+        assert enriquecida.metadata["segmento_fii"] == "Logistica"
+        assert enriquecida.metadata["dividend_yield"] == pytest.approx(0.0984)
+        assert enriquecida.metadata["p_vp"] == pytest.approx(0.91)

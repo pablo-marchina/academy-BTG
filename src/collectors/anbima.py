@@ -63,11 +63,17 @@ class ANBIMACollector(BaseCollector):
         for tipo in ("Debentures", "CRI", "CRA", "FII", "FIP"):
             ofertas.extend(await self._fetch_titulos(tipo, data_fim))
 
-        logger.info(f"[ANBIMA] {len(ofertas)} títulos coletados")
+        if not ofertas:
+            logger.warning(
+                "[ANBIMA] 0 titulos coletados — verifique se a assinatura do plano "
+                "inclui acesso aos endpoints de precos (pu-mtm, ettj)"
+            )
+        logger.info(f"[ANBIMA] {len(ofertas)} titulos coletados")
         return ofertas, []
 
     async def fetch_curvas(self, data: Optional[date] = None) -> dict:
         if not self._ativa:
+            logger.debug("[ANBIMA] Credenciais não configuradas — pulando curvas")
             return {}
         if not data:
             data = date.today()
@@ -125,7 +131,7 @@ class ANBIMACollector(BaseCollector):
                         "Authorization": f"Basic {credenciais}",
                         },
                 )
-                if resp.status_code != 200:
+                if resp.status_code >= 300:
                     logger.error(
                         f"[ANBIMA] Refresh falhou: HTTP {resp.status_code} — {resp.text[:200]}"
                     )
@@ -139,24 +145,37 @@ class ANBIMACollector(BaseCollector):
     # HTTP autenticado                                                     #
     # ------------------------------------------------------------------ #
 
+    def _auth_headers(self, token: str) -> dict:
+        if bool(settings.ANBIMA_CLIENT_ID and settings.ANBIMA_CLIENT_SECRET):
+            return {
+                "access_token": token,
+                "client_id": settings.ANBIMA_CLIENT_ID,
+            }
+        return {"access-token": token}
+
     async def _get_auth(self, url: str, params: dict = None) -> dict:
         """GET autenticado com retry automático em 401."""
         token = await self._get_token_valido()
+        headers = self._auth_headers(token)
 
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
             for tentativa in range(2):
-                resp = await client.get(
-                    url, params=params,
-                    headers={"access-token": token, "Authorization": f"Bearer {token}"},
-                )
+                resp = await client.get(url, params=params, headers=headers)
                 if resp.status_code == 401 and tentativa == 0:
                     logger.info("[ANBIMA] 401 — forçando refresh de token")
                     self._token_expira = None
                     token = await self._get_token_valido()
+                    headers = self._auth_headers(token)
                     continue
                 if resp.status_code == 200:
                     return resp.json()
-                logger.warning(f"[ANBIMA] HTTP {resp.status_code} em {url}")
+                if resp.status_code == 403:
+                    logger.warning(
+                        f"[ANBIMA] HTTP 403 em {url} — credencial sem permissao "
+                        "para este recurso. Cadastre-se em developers.anbima.com.br"
+                    )
+                else:
+                    logger.warning(f"[ANBIMA] HTTP {resp.status_code} em {url}")
                 return {}
         return {}
 

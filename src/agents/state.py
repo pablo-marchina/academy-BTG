@@ -7,6 +7,7 @@ class PipelineState(TypedDict):
     data_inicio: date
     data_fim: date
     baixar_pdfs: bool
+    demo: bool
     erros: List[str]
 
     ofertas: List[Dict[str, Any]]

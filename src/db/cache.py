@@ -62,7 +62,11 @@ def cache_clear_pattern(pattern: str):
     client = _get_redis()
     try:
         if isinstance(client, dict):
-            client.clear()
+            import re
+            pattern_re = re.compile(pattern.replace("*", ".*"))
+            keys = [k for k in client if pattern_re.match(k)]
+            for k in keys:
+                client.pop(k, None)
             return
         for key in client.scan_iter(match=pattern):
             client.delete(key)

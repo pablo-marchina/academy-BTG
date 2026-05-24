@@ -1,11 +1,14 @@
-from __future__ import annotations
-import re
+﻿from __future__ import annotations
+
 import logging
-from typing import Optional, Dict, Any
+import re
+from datetime import date, datetime
+from typing import Any, Dict, Optional
+
+from .produto_map import normalizar_produto, LIQUIDEZ_POR_PRODUTO
 
 logger = logging.getLogger(__name__)
 
-# IR regressivo por prazo (Res. 15827/2018): aliquota por faixa de dias
 TABELA_IR = [
     (180, 22.5),
     (360, 20.0),
@@ -13,51 +16,74 @@ TABELA_IR = [
     (float("inf"), 15.0),
 ]
 
-# Produtos isentos de IR para pessoa física
 PRODUTOS_ISENTOS = {"lci", "lca", "cra", "cri"}
+
+
+def _parse_taxa(texto: str) -> Dict[str, Optional[float]]:
+    # Extracts spread (+X%) or multiplier (X% CDI)
+    # Returns {"valor": X, "is_multiplier": True/False}
+    texto = texto.upper().strip()
+    # Case 1: X% CDI or X % do CDI
+    if re.search(r"(\d+(?:[.,]\d+)?)\s*%\s*(?:DO\s*)?CDI", texto):
+        match = re.search(r"(\d+(?:[.,]\d+)?)", texto)
+        valor = float(match.group(1).replace(".", "").replace(",", ".")) if "," in match.group(1) else float(match.group(1))
+        return {"valor": valor, "is_multiplier": True}
+
+    # Case 2: + Spread (CDI + 1.5%, IPCA + 6%)
+    if "+" in texto:
+        parts = texto.rsplit("+", 1)
+        match = re.search(r"(\d+(?:[.,]\d+)?)", parts[-1])
+        if match:
+            v = match.group(1)
+            valor = float(v.replace(".", "").replace(",", ".")) if "," in v else float(v)
+            return {"valor": valor, "is_multiplier": False}
+
+    # Case 3: Prefixado (just a number)
+    match = re.search(r"(\d+(?:[.,]\d+)?)", texto)
+    if match:
+        v = match.group(1)
+        valor = float(v.replace(".", "").replace(",", ".")) if "," in v else float(v)
+        return {"valor": valor, "is_multiplier": False}
+
+    return {"valor": None, "is_multiplier": False}
 
 
 def normalizar_taxa(taxa_raw: str, indexador: str) -> Dict[str, Optional[float]]:
     if not taxa_raw:
-        return {"taxa_cdi": None, "taxa_ipca": None, "taxa_pre": None}
+        return {"taxa_cdi": None, "taxa_ipca": None, "taxa_pre": None, "percentual_cdi": None}
 
-    taxa_raw = taxa_raw.strip().replace(",", ".").replace("%", "").strip()
+    taxa_raw = str(taxa_raw).strip()
     indexador = (indexador or "").upper().strip()
+    texto_upper = f"{taxa_raw} {indexador}".upper()
 
-    resultado = {"taxa_cdi": None, "taxa_ipca": None, "taxa_pre": None}
+    parsed = _parse_taxa(taxa_raw)
+    valor = parsed["valor"]
 
-    try:
-        valor = float(taxa_raw)
-    except ValueError:
-        match = re.search(r"(\d+\.?\d*)", taxa_raw)
-        if match:
-            valor = float(match.group(1))
-        else:
-            return resultado
+    resultado = {"taxa_cdi": None, "taxa_ipca": None, "taxa_pre": None, "percentual_cdi": None}
 
-    if "CDI" in indexador:
+    if valor is None:
+        return resultado
+
+    if parsed["is_multiplier"]:
+        resultado["percentual_cdi"] = valor
+    elif "CDI" in texto_upper:
         resultado["taxa_cdi"] = valor
-        resultado["taxa_ipca"] = None
-        resultado["taxa_pre"] = None if "PRÉ" not in indexador and "PRE" not in indexador else valor
-    elif "IPCA" in indexador:
+    elif "IPCA" in texto_upper or "NTN-B" in texto_upper or "NTNB" in texto_upper:
         resultado["taxa_ipca"] = valor
-        resultado["taxa_cdi"] = None
-    elif "SELIC" in indexador:
+    elif "SELIC" in texto_upper:
         resultado["taxa_cdi"] = valor * 0.935
-        resultado["taxa_pre"] = None
-    elif "IGPM" in indexador or "IGP-M" in indexador:
+    elif "IGPM" in texto_upper or "IGP-M" in texto_upper:
+        resultado["taxa_pre"] = valor
+    elif any(p in texto_upper for p in ["PRE", "PREFIXADO"]):
         resultado["taxa_pre"] = valor
     else:
-        if any(p in indexador for p in ["PRÉ", "PRE", "PREFIXADO"]):
-            resultado["taxa_pre"] = valor
-        else:
-            resultado["taxa_cdi"] = valor
+        resultado["taxa_cdi"] = valor
 
     return resultado
 
 
 def gross_up_ir(taxa: float, produto: str, prazo_dias: int = 365) -> Dict[str, float]:
-    if produto.lower() in PRODUTOS_ISENTOS:
+    if (produto or "").lower() in PRODUTOS_ISENTOS:
         return {"taxa_bruta": taxa, "taxa_liquida": taxa, "aliquota_ir": 0.0}
 
     aliquota = 15.0
@@ -74,6 +100,16 @@ def gross_up_ir(taxa: float, produto: str, prazo_dias: int = 365) -> Dict[str, f
     }
 
 
+def _curva_por_prazo(curva: Dict[Any, Any], prazo_meses: int) -> Optional[float]:
+    for chave in (prazo_meses, str(prazo_meses)):
+        if chave in curva:
+            try:
+                return float(curva[chave])
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 def spread_vs_curva(
     taxa: float,
     indexador: str,
@@ -86,12 +122,12 @@ def spread_vs_curva(
 
     if "CDI" in indexador and "di_pre" in curvas:
         curva = curvas["di_pre"]
-        if isinstance(curva, dict) and prazo_meses in curva:
-            taxa_curva = curva[prazo_meses]
-    elif "IPCA" in indexador and "ntnb" in curvas:
+        if isinstance(curva, dict):
+            taxa_curva = _curva_por_prazo(curva, prazo_meses)
+    elif ("IPCA" in indexador or "NTN-B" in indexador or "NTNB" in indexador) and "ntnb" in curvas:
         curva = curvas["ntnb"]
-        if isinstance(curva, dict) and prazo_meses in curva:
-            taxa_curva = curva[prazo_meses]
+        if isinstance(curva, dict):
+            taxa_curva = _curva_por_prazo(curva, prazo_meses)
 
     if taxa_curva is not None and taxa_curva != 0:
         spread = round((taxa - taxa_curva) * 100, 2)
@@ -100,6 +136,18 @@ def spread_vs_curva(
         "spread_bps": spread,
         "taxa_curva": round(taxa_curva, 4) if taxa_curva is not None else None,
     }
+
+
+def _prazo_dias(vencimento: Any) -> int:
+    if not vencimento or len(str(vencimento)) < 10:
+        return 365
+    try:
+        if isinstance(vencimento, date):
+            return max((vencimento - date.today()).days, 1)
+        dv = datetime.strptime(str(vencimento)[:10], "%Y-%m-%d")
+        return max((dv.date() - date.today()).days, 1)
+    except ValueError:
+        return 365
 
 
 def normalizar_oferta(
@@ -111,22 +159,8 @@ def normalizar_oferta(
     produto = oferta.get("produto", "")
 
     taxas = normalizar_taxa(taxa_raw, indexador)
-
     taxa = taxas.get("taxa_cdi") or taxas.get("taxa_ipca") or taxas.get("taxa_pre") or 0.0
-
-    prazo_dias = 365
-    venc = oferta.get("vencimento", "")
-    if venc and len(str(venc)) >= 10:
-        try:
-            from datetime import datetime, date
-            if isinstance(venc, date):
-                prazo_dias = (venc - date.today()).days
-            else:
-                dv = datetime.strptime(str(venc)[:10], "%Y-%m-%d")
-                prazo_dias = max((dv.date() - date.today()).days, 1)
-        except ValueError:
-            pass
-
+    prazo_dias = _prazo_dias(oferta.get("vencimento", ""))
     ir = gross_up_ir(taxa, produto, prazo_dias)
 
     resultado = {
@@ -134,12 +168,14 @@ def normalizar_oferta(
         **ir,
         "prazo_dias": prazo_dias,
         "prazo_meses": max(prazo_dias // 30, 1),
+        "prazo_anos": round(prazo_dias / 365, 1),
+        "taxa_observada": taxa > 0,
+        "spread_bps": None,
+        "taxa_curva": None,
+        "produto_normalizado": normalizar_produto(oferta.get("produto", "")),
     }
 
-    if curvas:
-        spread = spread_vs_curva(
-            taxa, indexador, resultado["prazo_meses"], curvas
-        )
-        resultado.update(spread)
+    if curvas and taxa > 0:
+        resultado.update(spread_vs_curva(taxa, indexador, resultado["prazo_meses"], curvas))
 
     return resultado

@@ -1,0 +1,235 @@
+﻿Principais fontes de informação de ofertas ativas.
+Devemos conseguir lamina, prospecto e informações oficiais das ofertas
+BTG
+https://www.btgpactual.com/investment-banking
+XP
+https://ofertaspublicas.xpi.com.br/?utm_source=chatgpt.com
+Genial
+https://www.genialinvestimentos.com.br/onde-investir/renda-variavel/ofertas-publicas/listagem-de-ofertas/page/1/
+O que monitorar:
+* Página de ofertas públicas
+* Vitrine de renda fixa
+* PDFs de distribuição
+* APIs internas
+* Atualizações intraday
+ Separando em Renda Fixa e Renda Variável temos: 
+Renda Fixa
+Basicamente temos dois mundos de oferta, Renda Fixa - CRI, CRA e Debentures (incentivadas ou não)
+Fontes de informações para mapear as debentures do mercado - Anbima e sites de securitizadoras. Geralmente é mais facil de encontrar informações na internet
+No caso de CRI e CRA são mais complicados de econtrar informações para todos os papéis.
+1. CVM (as informações estão todas aqui, mas podem nao estar padronizadas da forma que olhamos)
+Principal fonte institucional.
+Você vai encontrar:
+* Prospectos
+* Avisos ao mercado
+* Anúncios de início e encerramento
+* Ofertas 400 e 476/160
+* Documentos de securitização
+* Regulamentos de FIIs/FIPs
+* Fatos relevantes
+Áreas mais importantes:
+* Sistema Fundos.NET
+* Emissões
+* Ofertas públicas
+* Documentos periódicos
+O que extrair:
+* Volume da emissão
+* Taxa
+* Duration
+* Garantias
+* Coordenadores
+* Rating
+* Lastro
+* Público alvo
+* ISIN
+* Cronograma
+2. ANBIMA
+Extremamente importante para:
+* Debêntures
+* CRIs
+* CRAs
+* Curvas
+* Taxas médias
+* Dados padronizados
+A ANBIMA tem:
+* Base de debêntures incentivadas
+* Dados de mercado secundário
+* Classificação setorial
+* Informações de distribuição
+Muito útil para:
+* Normalizar emissões
+* Criar benchmark de spread
+* Comparar ofertas
+3. Securitizadoras e Coordenadores
+Aqui você encontra emissões antes do varejo massificado.
+Securitizadoras
+* True Securitizadora
+* Opea
+* Habitasec
+* Vert Capital
+Coordenadores
+* Bancos de investimento
+* Casas estruturadoras
+* Boutiques de crédito
+Informações úteis:
+* Teaser
+* Estrutura da operação
+* Pipeline
+* Roadshow
+* Bookbuilding
+Securitizadoras e Coordenadores ( Fonte Oficial )
+Aqui você encontra emissões antes do varejo massificado.
+Securitizadoras
+* True Securitizadora
+* Opea
+* Habitasec
+* Vert Capital
+Coordenadores
+* Bancos de investimento
+* Casas estruturadoras
+* Boutiques de crédito
+Informações úteis:
+* Teaser
+* Estrutura da operação
+* Pipeline
+* Roadshow
+* Bookbuilding
+4. Agências de Rating ( Fonte oficial )
+Ideal para enriquecer a base com detalhes da empresa
+Essencial para enriquecer o modelo.
+* S&P Global Ratings
+* Moody’s
+* Fitch Ratings
+* Liberum Ratings
+* Austin Rating
+A AI pode:
+* Ler relatórios
+* Classificar risco
+* Extrair covenant
+* Extrair garantias
+Sites de RI das empresas
+Ideal para enriquecer a base com detalhes da empresa
+Muitas emissões aparecem primeiro no RI.
+Exemplo:
+* Fato relevante
+* Aprovação de emissão
+* Assembleia
+* Roadshow
+Renda Variável 
+Produtos listados
+1. B3
+Fundamental para:
+* FIIs
+* FIPs
+* Debêntures listadas
+* CRIs/CRAs registrados
+* ISIN
+* Dados de negociação
+Você consegue:
+* Confirmar listagem
+* Obter ticker
+* Histórico
+* Eventos corporativos
+2. FIIs e FIPs — fontes específicas
+Clube FII
+Muito bom para:
+* Emissões
+* Follow-ons
+* Dividend yield
+* Calendário
+⸻
+Funds Explorer
+Excelente para:
+* Dados consolidados
+* Gestores
+* Emissões em andamento
+* Pipeline
+3. CVM (as informações estão todas aqui, mas podem nao estar padronizadas da forma que olhamos)
+Principal fonte institucional.
+Você vai encontrar:
+* Prospectos
+* Avisos ao mercado
+* Anúncios de início e encerramento
+* Ofertas 400 e 476/160
+* Documentos de securitização
+* Regulamentos de FIIs/FIPs
+* Fatos relevantes
+Áreas mais importantes:
+* Sistema Fundos.NET
+* Emissões
+* Ofertas públicas
+* Documentos periódicos
+O que extrair:
+* Volume da emissão
+* Taxa
+* Duration
+* Garantias
+* Coordenadores
+* Rating
+* Lastro
+* Público alvo
+* ISIN
+* Cronograma
+4. Fundamentus pode ser uma fonte útil, mas eu colocaria ele como uma fonte complementar, não como fonte principal para o projeto.
+O Fundamentus é excelente para:
+* dados estruturados
+* indicadores
+* múltiplos
+* informações históricas
+* consulta rápida
+Mas ele NÃO é ideal como core para monitoramento de ofertas primárias ativas.
+⸻
+Onde o Fundamentus ajuda MUITO
+Para FIIs
+Você consegue:
+* listar FIIs
+* obter P/VP
+* DY
+* liquidez
+* patrimônio
+* segmento
+* número de cotistas
+Com essas fontes deveríamos conseguir chegar am algo assim:
+Campo        Exemplo
+Emissor        Eneva
+Produto        Debênture Incentivada
+Indexador        CDI+
+Taxa        CDI + 2.15%
+Duration        5.2 anos
+Rating        AA+
+Garantia        Quirografária
+Coordenador        XP
+Público        Varejo
+Liquidez        Baixa
+Que ja da pra iniciar uma analise comparativa entre pipeline de cada corretora.
+Consegui separar as principais informações aqui… nao sao as unicas fontes que tem, mas pra mim são as melhores
+E aí pessoal, só tomar um cuidado que, por exemplo, na CVM tem tudo, tá? Então, na CVM você tem informação sobre absolutamente todos os produtos que tem no mercado de oferta. O problema é que tem muito ruído na base, tem muita oferta que é realmente exclusiva de um cliente, é um fundo imobiliário que emitiu um CRI ali específico e encarteirou tudo, então aparece na CVM, mas não é uma oferta que a gente trabalha. Por isso que é importante cruzar corretora com CVM, com B3 e com Anbima, tudo que tem. Vai ter coisa que não vai aparecer de primeira, mas acho que... Eu digo coisa histórica, tá? Mas acho que deve ter, olhando para frente, deve ter tudo, pelo menos o que está rolando no mercado, deve ter lá. E aí eu vou ter algumas outras fontes, tipo de agência de rating, para fundo imobiliário eu vou ter fundamentos, por exemplo, que são lugares que você consegue puxar informação sobre as empresas, para dar uma qualificada na oferta. "Pô, essa aqui é uma empresa que é AAA, S&P, tá com garantia Clean, a XP tá trabalhando na taxa tal..." Enfim, e aí só tomar um cuidado que as informações oficiais que tem na B3 e no... Perdão, na B3 não, nas corretoras, que é a Lâmina, Prospecto, isso tudo é realmente oficial da oferta, é pra ter todas as informações lá, tá? Data de início, data de fim, tudo. Mas amanhã a gente explica com calma para vocês como funciona, como funciona o mercado, dar uma mapeada legal para vocês.
+CVM: https://www.gov.br/cvm/pt-br?utm_source=chatgpt.com
+Fundos Net: https://fundos.net
+ANBIMA: https://international.anbima.com.br/?utm_source=chatgpt.com
+OPEA: https://opea.com.br/pt/
+Habitasec: https://habitasec.com.br/?utm_source=chatgpt.com
+Vert: https://vert-capital.com/?utm_source=chatgpt.com
+S&P: https://www.spglobal.com/ratings/en?utm_source=chatgpt.com
+Moodys: https://www.moodys.com/?utm_source=chatgpt.com
+Fintch: https://www.fitchratings.com/?utm_source=chatgpt.com
+Liberum: https://www.liberumratings.com.br/?utm_source=chatgpt.com
+Austin: https://www.austin.com.br/?utm_source=chatgpt.com 
+B3: https://www.b3.com.br/pt_br/para-voce
+Clube FII: https://www.clubefii.com.br/?utm_source=chatgpt.com
+Fundamentus: https://www.fundamentus.com.br/?utm_source=chatgpt.com
+
+Entao, vai depender um pouco pra renda fixa…
+Basicamente tudo é uma relação de risco retorno. Sao 3 principais tipos de indexadores pra RF
+- %CDI (pós fixado) - 100% CDI, 98% CDI 
+- ⁠IPCA+ (inflação) - IPCA+5%, IPCA+7%
+- ⁠PRE (Prefixado) - 15%, 14%
+Podem existir outros, mas esses sao bem comuns
+Ai no prospecto da oferta vem a referência + um spread, por exemplo 
+NTNB 35 + 0,20% 
+Se a NTNB for IPCA+ 7% o papel vai sair com IPCA + 7,20%
+
+Pra RV o racional é mais ou menos parecido, mas o pessoal olha alguns outros fatores…
+Estrategia - Fundo de Papel, Fundo de Tijolo e etc…
+Yield do fundo - quanto que ta pagando
+Para fundo imobiliário é um pouquinho diferente. Você vai ter a estratégia do fundo, o yield do fundo em si. Não é tão simples quanto bater o CDI ou não na cota. Então tem alguns fatores a mais. No fundo imobiliário você também tem o preço de cota. Na renda fixa, apesar do papel ser marcado a mercado, marcado na curva, você não tem tanta oscilação no preço porque você tem liquidez menor. Para fundo imobiliário listado, não. Fundo imobiliário você tem teoricamente liquidez, então você tem um preço ali na tela igual uma ação. Mas basicamente, quando vocês forem pegar as ofertas, vai ser bem fácil de ver, porque se você tem uma oferta que sai da JBS agora, que é um CRA, que é um papel isento, eu tenho uma NTNB que não é isenta pagando IPCA+7, esse cravo proente que é um TRIPLE A vai ser precificado IPCA+20, IPCA+30 e IPCA+40 de acordo com o vencimento. E é sempre uma questão de referência. Então quando você fala: "Puta, o papel está pagando em relação ao CDI?" Sim, você não está errado de pensar isso. Qual é o ponto? É que tem alguns outros papéis que servem para outras funções, então você pode prefixar, pode proteger de inflação, você pode deixar de acordo com o CDI. que vão ter as suas próprias referências. Então vai ser sempre essa referência mais alguma coisa. Então só para recapitular aqui. pra renda fixa, a gente sempre baliza com o que tá no mercado, então você vai pegar na Anbima, você consegue ver isso. Qual é a taxa média que tá sendo tradada, negociada, pra ativos AAAs? Vai tá lá na telinha, tem um quadrinho que aparece na Anbima, pra cada um dos papéis. Então, pô, pra ativos AAAs eu tenho uma taxa média de IPCA mais 6,5%. Pra ativos AA, a gente tem uma taxa média de IPCA mais 6,70%. E aí é mais ou menos com essa referência. Então eu falo, puta, se o AAA tá IPCA mais 6,5%, e a NTNB está IPCA + 6,5, então significa que é uma B + 0. Se é o duplo A, é uma B + 30. E assim por diante. A gente não é tão claro e objetivo, é bem arbitrário isso, mas são referências. Pode ter papel AAA sendo IPCA mais 0, IPCA menos 5, IPCA menos 50 BIPs, IPCA mais 100 BIPs, ou IPCA mais 10, ou então outro AAA, que é o setor de energia, que é outro setor, que vai ser IPCA mais 50, IPCA mais 100. Sempre depende da estrutura do papel e quais são os ativos de referência que ele vai ter, ativos não garantidos que ele vai ter. A gente pode entrar em mais detalhes também. E eu, só pra avisar vocês, eu devo estar na Intel dia 19 e dia 22, porque tem um curso aí que é o dia inteiro. Então, na hora do almoço, se vocês quiserem reunir também, pra eu explicar com mais calma também, eu vou estar presencialmente. Não sei se vocês gostariam de fazer um follow-up. Então, fico bem à disposição. Sexta-feira da manhã a gente fala com calma, mas também, pô, a gente pode marcar outras reuniões à noite pra ir vendo passo a passo de como que tá. A gente tá mais tranquilo daqui pra frente. O que dá pra fazer, a gente pode ver de uma forma que a gente consiga evoluir no sentido de começar bem básico e se o pessoal for conseguindo pegar, a gente vai evoluindo. Vai fazendo um negócio um pouquinho mais elaborado, vai botando um pouquinho de desafio até pra não ficar nem muito curto e nem muito longo. Que aí faz pro checkpoint. Ou não, não sei como que funcionam esses projetos com vocês, mas dá pra fazer um negócio bem simples e ir evoluindo.

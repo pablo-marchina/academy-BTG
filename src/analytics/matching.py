@@ -6,6 +6,8 @@ logger = logging.getLogger(__name__)
 
 
 class PerfilInvestidor:
+    BTG_TIERS = {"digital": 0, "exclusiva": 1, "especializada": 2, "personalizada": 3}
+
     def __init__(
         self,
         nome: str = "",
@@ -19,6 +21,10 @@ class PerfilInvestidor:
         restricoes: Optional[List[str]] = None,
         apenas_isento_ir: bool = False,
         volume_maximo_mm: Optional[float] = None,
+        patrimonio: float = 0,
+        idade: int = 35,
+        objetivo: str = "crescimento",
+        tier: str = "digital",
     ):
         self.nome = nome
         self.tolerancia_risco = tolerancia_risco
@@ -31,6 +37,14 @@ class PerfilInvestidor:
         self.restricoes = restricoes or []
         self.apenas_isento_ir = apenas_isento_ir
         self.volume_maximo_mm = volume_maximo_mm
+        self.patrimonio = patrimonio
+        self.idade = idade
+        self.objetivo = objetivo
+        self.tier = tier
+
+    @property
+    def nivel_tier(self) -> int:
+        return self.BTG_TIERS.get(self.tier, 0)
 
     def to_dict(self) -> Dict[str, Any]:
         return {k: v for k, v in self.__dict__.items()}
@@ -74,6 +88,30 @@ class PerfilInvestidor:
             rating_minimo="BBB",
             apenas_isento_ir=False,
         )
+
+    @classmethod
+    def digital(cls) -> "PerfilInvestidor":
+        return cls(nome="Digital", patrimonio=50_000, tier="digital", tolerancia_risco="baixo",
+                   prazo_preferido_meses=12, produto_preferido="cdb", indexador_preferido="cdi+",
+                   rating_minimo="AA", volume_maximo_mm=0.1)
+
+    @classmethod
+    def exclusiva(cls) -> "PerfilInvestidor":
+        return cls(nome="Exclusiva", patrimonio=200_000, tier="exclusiva", tolerancia_risco="moderado",
+                   prazo_preferido_meses=24, indexador_preferido="ipca+", taxa_minima_cdi=1.2,
+                   rating_minimo="A")
+
+    @classmethod
+    def especializada(cls) -> "PerfilInvestidor":
+        return cls(nome="Especializada", patrimonio=650_000, tier="especializada", tolerancia_risco="moderado",
+                   prazo_preferido_meses=24, indexador_preferido="ipca+", taxa_minima_cdi=1.3,
+                   taxa_minima_ipca=4.5, rating_minimo="A")
+
+    @classmethod
+    def personalizada(cls) -> "PerfilInvestidor":
+        return cls(nome="Personalizada", patrimonio=1_500_000, tier="personalizada", tolerancia_risco="alto",
+                   prazo_preferido_meses=36, produto_preferido="debenture", indexador_preferido="ipca+",
+                   taxa_minima_cdi=1.5, taxa_minima_ipca=5.0, rating_minimo="BBB")
 
 
 RATING_ORDEM = {
@@ -181,11 +219,23 @@ def calcular_match(
 
     score = max(0, min(100, score))
 
+    # Construir explain_match
+    explain_match = ""
+    if rejeicoes:
+        explain_match += f"Rejeitada por: {'; '.join(rejeicoes)}. "
+    if avisos:
+        explain_match += f"Avisos: {'; '.join(avisos)}. "
+    if not rejeicoes and score >= 60:
+        explain_match += "Adequado ao perfil com base no prazo, indexador e rating."
+    elif not explain_match:
+        explain_match = "Fora dos parametros ideais do perfil."
+
     return {
         "match_score": round(score, 1),
         "match_label": _label_match(score),
         "rejeicoes": rejeicoes,
         "avisos": avisos,
+        "explain_match": explain_match.strip(),
         "perfil": perfil.nome,
         "prazo_meses": prazo_meses,
     }

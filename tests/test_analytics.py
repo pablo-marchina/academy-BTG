@@ -41,16 +41,6 @@ class TestAnomalies:
             assert "erro" in r
 
 
-class TestExport:
-    def test_exportar_ofertas_excel(self, tmp_path):
-        from src.analytics.export_excel import exportar_ofertas_excel
-        ofertas = [{"codigo": "ABC", "emissor": "Teste", "produto": "cdb"}]
-        caminho = str(tmp_path / "test.xlsx")
-        resultado = exportar_ofertas_excel(ofertas, caminho)
-        assert resultado.endswith(".xlsx")
-        import os
-        assert os.path.exists(resultado)
-
 
 class TestRelatorio:
     def test_relatorio_research(self, tmp_path):

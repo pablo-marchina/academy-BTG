@@ -1,54 +1,56 @@
 from __future__ import annotations
 import logging
 from typing import Dict, Any, Optional
+from pathlib import Path
 
-from ..models.extracted import ProspectoExtraido
-from ..config import settings
+from ..extractors.structured import extrair_prospecto
+from ..extractors.schema import avaliar_completeza, CAMPOS_NUMERICOS, CAMPOS_EXATOS, CAMPOS_SEMANTICOS
 
 logger = logging.getLogger(__name__)
 
 
-def re_extrair_se_necessario(
-    extracao: Dict[str, Any],
-    score_threshold: float = 0.5,
-) -> Optional[Dict[str, Any]]:
-    extraido = extracao.get("extraido", {})
-    confidence = extraido.get("confidence_score", 1.0)
-
-    if confidence >= score_threshold:
-        return None
-
-    logger.info(
-        f"[Reflexivo] Re-extraindo {extracao.get('caminho_pdf', '')} "
-        f"(confidence {confidence:.2f} < {score_threshold})"
-    )
-    return extracao
-
-
-def avaliar_extracao(extracao: Dict[str, Any]) -> Dict[str, Any]:
-    extraido = extracao.get("extraido", {})
+def avaliar_extracao(extraido: Dict[str, Any]) -> Dict[str, Any]:
     erros = extraido.get("erros", [])
     confidence = extraido.get("confidence_score", 0)
-
-    campos_preenchidos = 0
-    campos_possiveis = 0
-
-    for campo in ["emissor", "produto", "indexador", "taxa", "vencimento"]:
-        campos_possiveis += 1
-        if extraido.get(campo):
-            campos_preenchidos += 1
-
-    for campo in ["rating", "coordenador", "isin", "garantias"]:
-        campos_possiveis += 1
-        if extraido.get(campo):
-            campos_preenchidos += 1
+    completeza = avaliar_completeza(extraido)
+    campos_ok = sum(
+        1 for c in ["emissor", "produto", "indexador", "taxa_raw"]
+        if extraido.get(c)
+    )
 
     return {
-        "documento_id": extracao.get("documento_id", ""),
         "confidence": confidence,
-        "completeza": round(campos_preenchidos / max(campos_possiveis, 1), 2),
+        "completeza": round(completeza, 2),
         "n_erros": len(erros),
         "erros": erros,
-        "precisa_re_extracao": confidence < 0.5 or campos_preenchidos < 3,
-        "n_campos_preenchidos": campos_preenchidos,
+        "precisa_re_extracao": completeza < 0.4 or campos_ok < 2,
+        "n_campos_preenchidos": campos_ok,
     }
+
+
+def re_extrair(
+    caminho_pdf: str,
+    tentativa: int = 1,
+    max_tentativas: int = 2,
+) -> Optional[Dict[str, Any]]:
+    if tentativa > max_tentativas:
+        logger.warning(f"[Reflexivo] Max tentativas atingido para {caminho_pdf}")
+        return None
+
+    logger.info(f"[Reflexivo] Re-extraindo {Path(caminho_pdf).name} (tentativa {tentativa}/{max_tentativas})")
+
+    try:
+        resultado = extrair_prospecto(caminho_pdf, max_paginas=30, modo_detalhado=(tentativa > 1))
+        extraido_dict = resultado.model_dump()
+
+        if resultado.sucesso and resultado.extraido.confidence_score >= 0.5:
+            return extraido_dict
+
+        if tentativa < max_tentativas:
+            return re_extrair(caminho_pdf, tentativa + 1)
+
+        return extraido_dict
+
+    except Exception as e:
+        logger.error(f"[Reflexivo] Erro na re-extracao: {e}")
+        return None

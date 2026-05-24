@@ -1,6 +1,6 @@
 """Testes para o coletor BCB."""
 import pytest
-from unittest.mock import patch, AsyncMock
+from unittest.mock import patch, AsyncMock, MagicMock
 
 
 class TestBCB:
@@ -73,4 +73,52 @@ class TestBCB:
             resp.status_code = 400
             mock_get.return_value = resp
             focus = await c._fetch_focus()
-            assert focus.get("ipca") == []
+            assert focus.get("selic") == []
+
+    @pytest.mark.asyncio
+    async def test_odata_retry_503(self):
+        from src.collectors.bcb_collector import BCBCollector
+        c = BCBCollector()
+        call_count = 0
+
+        class MockClient:
+            async def get(self, url, params=None):
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    resp = AsyncMock()
+                    resp.status_code = 503
+                    return resp
+                resp = AsyncMock()
+                resp.status_code = 200
+                resp.json = MagicMock(return_value={"value": [{"Indicador": "Selic", "Media": 13.25}]})
+                return resp
+
+        resultado = await c._odata(
+            MockClient(), "ExpectativasMercadoSelic",
+            filtro=None, campos="Indicador,Media,Mediana", top=1
+        )
+        assert len(resultado) == 1
+        assert resultado[0]["Indicador"] == "Selic"
+
+    @pytest.mark.asyncio
+    async def test_odata_503_all_retries_fail(self):
+        from src.collectors.bcb_collector import BCBCollector
+        c = BCBCollector()
+
+        class MockClient:
+            def __init__(self):
+                self.call_count = 0
+            async def get(self, url, params=None):
+                self.call_count += 1
+                resp = AsyncMock()
+                resp.status_code = 503
+                return resp
+
+        client = MockClient()
+        resultado = await c._odata(
+            client, "ExpectativasMercadoSelic",
+            filtro=None, campos="Indicador", top=1
+        )
+        assert resultado == []
+        assert client.call_count == 3

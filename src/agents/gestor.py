@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from typing import Dict, Any, Optional
 
 from langgraph.graph import StateGraph, END
+from langgraph.checkpoint.memory import MemorySaver
 
 from .state import PipelineState
 from .nodes import (
@@ -21,7 +22,7 @@ from .nodes import (
     node_sintetizar,
 )
 from ..config import settings
-from ..db.engine import init_db
+from ..utils.serialization import to_json_safe
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,62 @@ def _wrap_node(name: str, func):
     return wrapped
 
 
+def _resultado_cacheado(data_inicio: date, data_fim: date) -> Dict[str, Any]:
+    from ..db.engine import SessionLocal
+    from ..db.models import MacroDiaria, Oferta
+
+    session = SessionLocal()
+    try:
+        ofertas = [
+            {
+                "codigo": o.codigo,
+                "id": o.id,
+                "fonte": o.fonte,
+                "produto": o.produto,
+                "emissor": o.emissor,
+                "indexador": o.indexador,
+                "taxa_raw": o.taxa_raw,
+                "vencimento": o.vencimento,
+                "rating": o.rating,
+                "coordenador": o.coordenador,
+                "volume_mm": o.volume_mm,
+                "score_atratividade": o.score_atratividade,
+            }
+            for o in session.query(Oferta).order_by(Oferta.atualizado_em.desc()).limit(200).all()
+        ]
+        macro_row = session.query(MacroDiaria).order_by(MacroDiaria.data.desc()).first()
+        macro = {}
+        if macro_row:
+            macro = {
+                "selic_atual": macro_row.selic_atual,
+                "selic_proxima": macro_row.selic_proxima,
+                "ipca_12m": macro_row.ipca_12m,
+                "ipca_proximo_12m": macro_row.ipca_proximo_12m,
+                "igpm_12m": macro_row.igpm_12m,
+                "ptax_dolar": macro_row.ptax_dolar,
+                "regime_mercado": macro_row.regime_mercado,
+                "curva_di": macro_row.curva_di,
+            }
+        return {
+            "status": "skipped",
+            "mensagem": f"Pipeline ja executado para {data_inicio} a {data_fim}",
+            "data_inicio": data_inicio,
+            "data_fim": data_fim,
+            "ofertas": ofertas,
+            "documentos": [],
+            "extracoes": [],
+            "ofertas_normalizadas": ofertas,
+            "macro": macro,
+            "curvas": {},
+            "analise": {"resumo": "Execucao reaproveitada do historico"},
+            "detectacoes_pre_publica": [],
+            "graphrag_indexado": bool(ofertas),
+            "erros": [],
+        }
+    finally:
+        session.close()
+
+
 def build_gestor() -> StateGraph:
     workflow = StateGraph(PipelineState)
 
@@ -74,18 +131,40 @@ def build_gestor() -> StateGraph:
     workflow.add_edge("alertar", "sintetizar")
     workflow.add_edge("sintetizar", END)
 
-    return workflow.compile()
+    checkpointer = MemorySaver()
+    return workflow.compile(checkpointer=checkpointer)
 
 
 async def run_pipeline(
     data_inicio: Optional[date] = None,
     data_fim: Optional[date] = None,
     baixar_pdfs: bool = True,
+    force: bool = False,
+    demo: bool = False,
 ) -> Dict[str, Any]:
     if not data_inicio:
         data_inicio = date.today() - timedelta(days=settings.DATE_LOOKBACK_DAYS)
     if not data_fim:
         data_fim = date.today()
+
+    if not force:
+        try:
+            from ..db.engine import SessionLocal, init_db
+            from ..db.models import PipelineRun
+            from sqlalchemy import func
+            init_db()
+            session = SessionLocal()
+            ultimo = session.query(func.max(PipelineRun.criado_em)).filter(
+                PipelineRun.data_inicio == data_inicio,
+                PipelineRun.data_fim == data_fim,
+                PipelineRun.status == "concluido",
+            ).scalar()
+            session.close()
+            if ultimo:
+                logger.info(f"[Pipeline] Pulando: pipeline ja executado em {ultimo.date()}")
+                return to_json_safe(_resultado_cacheado(data_inicio, data_fim))
+        except Exception as e:
+            logger.warning(f"[Pipeline] Erro ao verificar idempotencia: {e}")
 
     gestor = build_gestor()
 
@@ -93,6 +172,7 @@ async def run_pipeline(
         "data_inicio": data_inicio,
         "data_fim": data_fim,
         "baixar_pdfs": baixar_pdfs,
+        "demo": demo,
         "erros": [],
         "ofertas": [],
         "documentos": [],
@@ -108,7 +188,9 @@ async def run_pipeline(
     }
 
     inicio = time.time()
-    result = await gestor.ainvoke(state)
+    config = {"configurable": {"thread_id": f"pipeline_{data_inicio}_{int(inicio)}"}}
+    result = await gestor.ainvoke(state, config)
+    result = to_json_safe(result)
     duracao = time.time() - inicio
 
     ofertas = result.get("ofertas", [])

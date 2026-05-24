@@ -63,11 +63,15 @@ async def main(args: argparse.Namespace) -> None:
     print(f"\n{'='*60}")
     print(f"  BTG Intelligence - Pipeline de Inteligencia")
     print(f"  Periodo: {data_inicio.isoformat()} -> {date.today().isoformat()}")
+    if args.demo:
+        print("  Modo: DEMO FII deterministico")
     print(f"{'='*60}\n")
 
     resultado = await run_pipeline(
         data_inicio=data_inicio,
         baixar_pdfs=not args.sem_pdfs,
+        force=args.demo,
+        demo=args.demo,
     )
 
     analise = resultado.get("analise", {})
@@ -82,7 +86,7 @@ async def main(args: argparse.Namespace) -> None:
     print(f"  SELIC atual:     {macro.get('selic_atual', 0):.2f}%")
     print(f"  IPCA 12m:        {macro.get('ipca_12m', 0):.2f}%")
     print(f"  Regime mercado:  {macro.get('regime_mercado', 'indefinido')}")
-    print(f"{'─'*60}\n")
+    print(f"{'-'*60}\n")
 
     from collections import Counter
     por_fonte = Counter(o.get("fonte", "?") for o in ofertas)
@@ -135,6 +139,7 @@ if __name__ == "__main__":
     parser.add_argument("--sem-pdfs", action="store_true", help="Não baixar PDFs")
     parser.add_argument("--apenas-macro", action="store_true", help="Testar só dados macro BCB")
     parser.add_argument("--chat", action="store_true", help="Modo conversacional (agente ReAct)")
+    parser.add_argument("--demo", action="store_true", help="Executar demo deterministica de FIIs sem rede externa")
     parser.add_argument("--retention", type=int, nargs="?", const=90, help="Limpar dados mais velhos que N dias")
     parser.add_argument("--treinar-ml", action="store_true", help="Treinar modelos ML")
     args = parser.parse_args()

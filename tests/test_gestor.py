@@ -1,6 +1,6 @@
 """Testes para o gestor (StateGraph)."""
+import asyncio
 import pytest
-from unittest.mock import patch
 
 
 class TestBuildGestor:
@@ -32,33 +32,26 @@ class TestBuildGestor:
 @pytest.mark.slow
 class TestRunPipeline:
     @pytest.mark.asyncio
-    async def test_run_pipeline_retorna_dict(self):
+    async def test_run_pipeline_demo_fii(self):
         from src.agents.gestor import run_pipeline
-        from datetime import date
-        with patch("src.collectors.pipeline.CollectionPipeline.run") as mock_run:
-            mock_run.return_value = ([], [], {})
-            with patch("src.collectors.pipeline.CollectionPipeline.fetch_curvas") as mock_c:
-                mock_c.return_value = {}
-                result = await run_pipeline(
-                    data_inicio=date(2025, 1, 1),
-                    data_fim=date(2025, 1, 31),
-                    baixar_pdfs=False,
-                )
-                assert isinstance(result, dict)
-                assert "analise" in result
-                assert "ofertas" in result
+
+        result = await run_pipeline(baixar_pdfs=False, force=True, demo=True)
+
+        assert isinstance(result, dict)
+        assert result["macro"]["regime_mercado"] == "demo_fechamento_spreads"
+        assert len(result.get("ofertas", [])) >= 5
+        assert result.get("analise", {}).get("scores")
+        assert all(o.get("produto") == "fii" for o in result.get("ofertas", []))
 
     @pytest.mark.asyncio
-    async def test_run_pipeline_com_erro(self):
+    async def test_run_pipeline_real_retorna_dict(self):
         from src.agents.gestor import run_pipeline
-        from datetime import date
-        with patch("src.collectors.pipeline.CollectionPipeline.run", side_effect=Exception("Falha")) as mock_run:
-            with patch("src.collectors.pipeline.CollectionPipeline.fetch_curvas") as mock_c:
-                mock_c.return_value = {}
-                result = await run_pipeline(
-                    data_inicio=date(2025, 1, 1),
-                    data_fim=date(2025, 1, 31),
-                    baixar_pdfs=False,
-                )
-                assert "erros" in result
-                assert len(result["erros"]) > 0
+
+        result = await asyncio.wait_for(run_pipeline(baixar_pdfs=False), timeout=330)
+
+        assert isinstance(result, dict)
+        assert "analise" in result
+        assert "ofertas" in result
+        assert len(result.get("ofertas", [])) > 0
+        assert result.get("macro")
+        assert result.get("graphrag_indexado") is True

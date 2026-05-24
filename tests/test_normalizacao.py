@@ -1,11 +1,11 @@
-"""Testes da normalização financeira."""
-import pytest
+"""Testes da normalizacao financeira."""
+
 from src.analytics.normalizacao import (
-    normalizar_taxa,
-    gross_up_ir,
-    spread_vs_curva,
-    normalizar_oferta,
     PRODUTOS_ISENTOS,
+    gross_up_ir,
+    normalizar_oferta,
+    normalizar_taxa,
+    spread_vs_curva,
 )
 
 
@@ -27,6 +27,18 @@ class TestNormalizarTaxa:
     def test_virgula_decimal(self):
         r = normalizar_taxa("1,35", "CDI")
         assert r["taxa_cdi"] == 1.35
+
+    def test_taxa_com_texto(self):
+        r = normalizar_taxa("CDI + 1,35%", "")
+        assert r["taxa_cdi"] == 1.35
+
+    def test_ipca_com_texto(self):
+        r = normalizar_taxa("IPCA + 7,20%", "")
+        assert r["taxa_ipca"] == 7.2
+
+    def test_ntnb_com_texto(self):
+        r = normalizar_taxa("NTN-B 2035 + 0,20%", "")
+        assert r["taxa_ipca"] == 0.2
 
     def test_vazio(self):
         r = normalizar_taxa("", "CDI")
@@ -63,10 +75,34 @@ class TestSpreadVsCurva:
         assert r["spread_bps"] == 135.0
         assert r["taxa_curva"] == 14.0
 
+    def test_com_curva_chave_string(self):
+        curvas = {"di_pre": {"12": 14.0}}
+        r = spread_vs_curva(15.35, "CDI", 12, curvas)
+        assert r["spread_bps"] == 135.0
+
     def test_sem_curva(self):
         curvas = {}
         r = spread_vs_curva(15.0, "CDI", 12, curvas)
         assert r["spread_bps"] is None
+
+
+class TestSemEstimativas:
+    def test_normalizar_nao_inventa_taxa(self):
+        oferta = {"produto": "debenture", "vencimento": "2030-01-01"}
+        r = normalizar_oferta(oferta)
+        assert r["taxa_cdi"] is None
+        assert r["taxa_ipca"] is None
+        assert r["taxa_pre"] is None
+        assert r["spread_bps"] is None
+        assert r["taxa_observada"] is False
+
+    def test_score_limita_oferta_sem_taxa(self):
+        from src.analytics.score import calcular_score
+
+        oferta = {"produto": "debenture", "vencimento": "2030-01-01", "codigo": "D1", "rating": "AAA"}
+        score = calcular_score(oferta, normalizar_oferta(oferta))
+        assert score["score_total"] <= 45
+        assert score["taxa_observada"] is False
 
 
 class TestNormalizarOferta:
@@ -81,3 +117,4 @@ class TestNormalizarOferta:
         assert r["taxa_cdi"] == 1.35
         assert r["prazo_dias"] > 0
         assert r["aliquota_ir"] == 15.0
+        assert r["taxa_observada"] is True

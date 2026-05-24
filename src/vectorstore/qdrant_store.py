@@ -1,4 +1,5 @@
 from __future__ import annotations
+import hashlib
 import logging
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -8,12 +9,16 @@ from ..config import settings
 logger = logging.getLogger(__name__)
 
 COLECOES: Dict[str, int] = {
-    "ofertas": 768,
-    "emissores": 768,
-    "coordenadores": 768,
+    "ofertas": 1024,
+    "emissores": 1024,
+    "coordenadores": 1024,
 }
 
 _model = None
+
+
+def _id_deterministic(s: str) -> int:
+    return int(hashlib.md5(s.encode(), usedforsecurity=False).hexdigest()[:16], 16)
 
 
 def _get_model():
@@ -36,7 +41,15 @@ def _init_colecoes(client):
     from qdrant_client.models import VectorParams, Distance
     for nome, dim in COLECOES.items():
         try:
-            client.get_collection(nome)
+            col = client.get_collection(nome)
+            existing_dim = col.config.params.vectors.size
+            if existing_dim != dim:
+                logger.warning(f"[Qdrant] Recreating {nome}: dim {existing_dim} -> {dim}")
+                client.delete_collection(nome)
+                client.create_collection(
+                    collection_name=nome,
+                    vectors_config=VectorParams(size=dim, distance=Distance.COSINE),
+                )
         except Exception:
             client.create_collection(
                 collection_name=nome,
@@ -46,7 +59,7 @@ def _init_colecoes(client):
 
 def _gerar_embedding(texto: str) -> List[float]:
     if not texto.strip():
-        return [0.0] * 768
+        return [0.0] * 1024
     model = _get_model()
     vec = model.encode(texto, normalize_embeddings=True)
     return vec.tolist()
@@ -87,7 +100,7 @@ def indexar_oferta(oferta: Dict[str, Any]) -> bool:
 
     client.upsert(
         collection_name="ofertas",
-        points=[PointStruct(id=hash(codigo) % (2**63), vector=vec, payload=payload)],
+        points=[PointStruct(id=_id_deterministic(codigo), vector=vec, payload=payload)],
     )
     return True
 
@@ -109,7 +122,7 @@ def indexar_ofertas_batch(ofertas: List[Dict[str, Any]]) -> int:
         if not codigo:
             continue
         pontos.append(PointStruct(
-            id=hash(codigo) % (2**63),
+            id=_id_deterministic(codigo),
             vector=vec,
             payload={
                 "codigo": codigo,
@@ -142,7 +155,7 @@ def indexar_emissor(emissor: str, metadata: Optional[Dict] = None) -> bool:
     client.upsert(
         collection_name="emissores",
         points=[PointStruct(
-            id=hash(emissor) % (2**63),
+            id=_id_deterministic(emissor),
             vector=vec,
             payload={"nome": emissor, **(metadata or {})},
         )],
@@ -160,7 +173,7 @@ def indexar_coordenador(nome: str, metadata: Optional[Dict] = None) -> bool:
     client.upsert(
         collection_name="coordenadores",
         points=[PointStruct(
-            id=hash(nome) % (2**63),
+            id=_id_deterministic(nome),
             vector=vec,
             payload={"nome": nome, **(metadata or {})},
         )],

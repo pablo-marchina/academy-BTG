@@ -11,9 +11,16 @@ from typing import List, Tuple, Dict
 from .anbima import ANBIMACollector
 from .bcb_collector import BCBCollector
 from .cvm import CVMCollector
+from .cvm_oferta import coletar_ofertas_cvm
+from .cvm_sre import CVMSRECollector
 from .platforms import PlatformCollector
+from .jina_scraper import JinaScraper
+from .demo import coletar_demo_fii
+from .fii_indicadores import carregar_indicadores_fii, enriquecer_ofertas_fii
 from ..models.raw import RawOffer, RawDocument
 from ..config import settings
+from .calendar_br import eh_dia_util
+from ..analytics.produto_map import normalizar_produto as _normalizar_produto_central
 
 logger = logging.getLogger(__name__)
 
@@ -21,12 +28,19 @@ logger = logging.getLogger(__name__)
 PRIORIDADE_FONTE = {
     "anbima":      1,
     "cvm":         2,
+    "cvm_oferta":  2,
+    "cvm_resolucao160": 2,
+    "cvm_sre":         1,
     "btg_api":     3,
     "xp_api":      3,
     "genial_api":  3,
     "btg_html":    4,
     "xp_html":     4,
     "genial_html": 4,
+    "btg_jina":    3,
+    "xp_jina":     3,
+    "genial_jina": 3,
+    "whatsapp":    5,
 }
 
 
@@ -40,13 +54,16 @@ class CollectionPipeline:
         self.anbima    = ANBIMACollector()
         self.bcb       = BCBCollector()
         self.cvm       = CVMCollector()
+        self.cvm_sre   = CVMSRECollector()
         self.platforms = PlatformCollector()
+        self.jina = JinaScraper()
 
     async def run(
         self,
         data_inicio: date = None,
         data_fim: date = None,
         baixar_pdfs: bool = True,
+        demo: bool = False,
     ) -> Tuple[List[RawOffer], List[RawDocument], Dict]:
         """
         Executa pipeline completo de coleta em paralelo.
@@ -61,6 +78,13 @@ class CollectionPipeline:
         if not data_fim:
             data_fim = date.today()
 
+        if demo:
+            logger.info("[Pipeline] Modo demo FII ativo — sem chamadas externas")
+            return coletar_demo_fii()
+
+        if not eh_dia_util(data_fim):
+            logger.info(f"[Pipeline] {data_fim} nao eh dia util — coleta pode ser limitada")
+
         logger.info(
             f"[Pipeline] Iniciando coleta paralela: "
             f"{data_inicio.isoformat()} → {data_fim.isoformat()}"
@@ -72,12 +96,15 @@ class CollectionPipeline:
         resultados = await asyncio.gather(
             self._run_anbima(data_inicio, data_fim),
             self._run_cvm(data_inicio),
+            self._run_cvm_oferta(data_inicio),
+            self._run_cvm_sre(data_inicio),
             self._run_platforms(),
+            self._run_jina(),
             self._run_macro(data_inicio, data_fim),
             return_exceptions=True,
         )
 
-        fontes = ["anbima", "cvm", "platforms", "macro"]
+        fontes = ["anbima", "cvm_ipe", "cvm_oferta", "cvm_sre", "platforms", "jina", "macro"]
 
         # ---------------------------------------------------------- #
         # Consolidação                                                 #
@@ -104,7 +131,7 @@ class CollectionPipeline:
         # Download de PDFs (sequential com semaphore para não sobrecarregar)
         # ---------------------------------------------------------- #
         if baixar_pdfs and todos_docs:
-            logger.info(f"[Pipeline] Baixando {len(todos_docs)} PDFs...")
+            logger.info(f"[Pipeline] Baixando {len(todos_docs)} PDFs disponiveis...")
             async with self.cvm:
                 todos_docs = await self.cvm.download_todos(todos_docs, max_concurrent=3)
             todos_docs = [d for d in todos_docs if d.get("caminho_local")]
@@ -113,6 +140,9 @@ class CollectionPipeline:
         # Deduplicação                                                 #
         # ---------------------------------------------------------- #
         todas_ofertas = self._deduplicar(todas_ofertas)
+
+        todas_ofertas = self._normalizar_produtos(todas_ofertas)
+        todas_ofertas = self._enriquecer_fiis(todas_ofertas)
 
         logger.info(
             f"[Pipeline] Concluído: {len(todas_ofertas)} ofertas únicas, "
@@ -136,11 +166,19 @@ class CollectionPipeline:
             )
 
     async def _run_cvm(self, data_inicio: date):
-        # Não usa context manager aqui pois download_todos usa separado
         return await self.cvm.collect(data_inicio=data_inicio)
+
+    async def _run_cvm_oferta(self, data_inicio: date):
+        return await coletar_ofertas_cvm(data_inicio)
+
+    async def _run_cvm_sre(self, data_inicio: date):
+        return await self.cvm_sre.collect(data_inicio=data_inicio)
 
     async def _run_platforms(self):
         return await self.platforms.collect_all()
+
+    async def _run_jina(self):
+        return await self.jina.collect_all()
 
     async def _run_macro(self, data_inicio: date, data_fim: date):
         return await self.bcb.collect_macro(
@@ -187,6 +225,24 @@ class CollectionPipeline:
     # ------------------------------------------------------------------ #
     # Coleta de curvas ANBIMA (chamada separada para normalização)        #
     # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _normalizar_produtos(ofertas: List[RawOffer]) -> List[RawOffer]:
+        for o in ofertas:
+            o["produto"] = _normalizar_produto_central(o.get("produto", ""))
+        return ofertas
+
+    @staticmethod
+    def _enriquecer_fiis(ofertas: List[RawOffer]) -> List[RawOffer]:
+        if not settings.FII_INDICADORES_PATH:
+            return ofertas
+
+        indicadores = carregar_indicadores_fii(settings.FII_INDICADORES_PATH)
+        if not indicadores:
+            return ofertas
+
+        logger.info("[Pipeline] Enriquecendo FIIs com %s indicadores", len(indicadores))
+        return enriquecer_ofertas_fii(ofertas, indicadores)
 
     async def fetch_curvas(self) -> dict:
         """Busca curvas de referência ANBIMA (DI x PRÉ e NTN-B/ETTJ)."""

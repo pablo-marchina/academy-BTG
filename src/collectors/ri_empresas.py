@@ -1,11 +1,13 @@
 from __future__ import annotations
 import logging
 import re
+import asyncio
 from typing import List, Dict, Any
 from datetime import datetime
 
 import httpx
 from lxml import html
+from ..config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -38,13 +40,14 @@ class RICollector:
 
     async def collect(self) -> List[Dict[str, Any]]:
         resultados = []
-        async with httpx.AsyncClient(timeout=20, headers=HEADERS, follow_redirects=True) as client:
-            for empresa, url in EMPRESAS_MONITORADAS.items():
-                try:
-                    ofertas = await self._coletar_uma(client, empresa, url)
-                    resultados.extend(ofertas)
-                except Exception as e:
-                    logger.debug(f"[RI/{empresa}] Erro: {e}")
+        timeout = httpx.Timeout(settings.REQUEST_TIMEOUT, connect=15)
+        async with httpx.AsyncClient(timeout=timeout, headers=HEADERS, follow_redirects=True) as client:
+            tarefas = [self._coletar_uma(client, empresa, url) for empresa, url in EMPRESAS_MONITORADAS.items()]
+            for resultado in await asyncio.gather(*tarefas, return_exceptions=True):
+                if isinstance(resultado, Exception):
+                    logger.debug(f"[RI] Erro: {resultado}")
+                    continue
+                resultados.extend(resultado)
 
         logger.info(f"[RI] {len(resultados)} mencoes de emissao encontradas")
         return resultados

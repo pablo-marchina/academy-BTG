@@ -19,6 +19,15 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_CHAT_ID: str = ""
 
+    # Slack
+    SLACK_BOT_TOKEN: str = ""
+
+    # WhatsApp
+    WHATSAPP_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_ACCESS_TOKEN: str = ""
+    WHATSAPP_APP_SECRET: str = ""
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = ""
+
     # Pipeline
     SCORE_THRESHOLD: float = 65.0
     DATE_LOOKBACK_DAYS: int = 30
@@ -28,6 +37,10 @@ class Settings(BaseSettings):
     SQLITE_PATH: str = "data/btg_intelligence.db"
     QDRANT_PATH: str = "data/qdrant"
     PDF_STORAGE_PATH: str = "data/pdfs"
+    FII_INDICADORES_PATH: str = ""
+
+    # Webhook
+    WEBHOOK_URL: str = ""
 
     # URLs base
     ANBIMA_BASE_URL: str = "https://api.anbima.com.br"

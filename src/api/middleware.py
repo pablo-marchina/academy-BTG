@@ -17,7 +17,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         auth = request.headers.get("Authorization", "")
-        client_key = auth.replace("Bearer ", "").strip() or request.client.host or "unknown"
+        client_host = request.client.host if request.client else "unknown"
+        client_key = auth.replace("Bearer ", "").strip() or client_host
         now = time.time()
 
         self._requests[client_key] = [t for t in self._requests[client_key] if now - t < self.window]

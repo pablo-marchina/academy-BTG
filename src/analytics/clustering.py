@@ -1,5 +1,7 @@
 from __future__ import annotations
 import logging
+import os
+import warnings
 from typing import List, Dict, Any, Optional
 import numpy as np
 
@@ -81,6 +83,14 @@ def clusterizar_ofertas(
     X = extrair_features(ofertas)
     if X.shape[0] < min_samples:
         return [dict(o, cluster=-1) for o in ofertas]
+
+    os.environ.setdefault("LOKY_MAX_CPU_COUNT", str(os.cpu_count() or 1))
+    warnings.filterwarnings(
+        "ignore",
+        message="Could not find the number of physical cores.*",
+        category=UserWarning,
+        module="joblib.externals.loky.backend.context",
+    )
 
     from sklearn.preprocessing import StandardScaler
     from sklearn.cluster import DBSCAN

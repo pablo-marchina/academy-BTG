@@ -17,17 +17,19 @@ def _carregar_historico() -> pd.DataFrame:
     try:
         ofertas = session.query(Oferta).filter(
             Oferta.score_atratividade.isnot(None),
-            Oferta.spread_curva_bps.isnot(None),
         ).all()
         data = []
         for o in ofertas:
+            spread = o.spread_curva_bps
+            rating = o.rating
+            produto = o.produto or ""
             data.append({
                 "codigo": o.codigo,
-                "produto": o.produto,
-                "rating": o.rating or "BBB",
+                "produto": produto,
+                "rating": rating,
                 "prazo_dias": 365,
                 "volume_mm": o.volume_mm or 0,
-                "spread_bps": o.spread_curva_bps or 0,
+                "spread_bps": spread,
                 "score": o.score_atratividade or 0,
                 "taxa_cdi": o.taxa_cdi or 0,
                 "taxa_ipca": o.taxa_ipca or 0,

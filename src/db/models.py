@@ -24,9 +24,18 @@ class Oferta(Base):
     rating = Column(String, nullable=True)
     coordenador = Column(String, nullable=True)
     volume_mm = Column(Float, nullable=True)
+    isin = Column(String, nullable=True, index=True)
+    publico_alvo = Column(String, nullable=True)
+    status_ciclo = Column(String, nullable=True, index=True)
     data_coleta = Column(DateTime, default=_utcnow)
     url_origem = Column(Text, nullable=True)
     metadata_json = Column(JSON, nullable=True)
+
+    # Flags e Qualidade
+    is_taxa_estimada = Column(Boolean, default=False)
+    is_rating_estimado = Column(Boolean, default=False)
+    is_spread_estimado = Column(Boolean, default=False)
+    qualidade_dados = Column(Float, nullable=True)  # Percentual de completude/qualidade
 
     # Normalizados
     taxa_cdi = Column(Float, nullable=True)
@@ -39,6 +48,24 @@ class Oferta(Base):
     score_atratividade = Column(Float, nullable=True)
     score_confianca = Column(Float, nullable=True)
     cluster_peers = Column(Integer, nullable=True)
+    volume_pts = Column(Float, nullable=True)
+    lastro_pts = Column(Float, nullable=True)
+    issuer_presenca_pts = Column(Float, nullable=True)
+    prazo_reserva_pts = Column(Float, nullable=True)
+    duration_pts = Column(Float, nullable=True)
+
+    # Indicadores especificos de FIIs/ofertas imobiliarias
+    ticker = Column(String, nullable=True, index=True)
+    segmento_fii = Column(String, nullable=True)
+    gestor = Column(String, nullable=True)
+    administrador = Column(String, nullable=True)
+    patrimonio_mm = Column(Float, nullable=True)
+    dividend_yield = Column(Float, nullable=True)
+    p_vp = Column(Float, nullable=True)
+    preco_oferta = Column(Float, nullable=True)
+    preco_tela = Column(Float, nullable=True)
+    liquidez_diaria_mm = Column(Float, nullable=True)
+    desconto_premio_tela_pct = Column(Float, nullable=True)
 
     criado_em = Column(DateTime, default=_utcnow)
     atualizado_em = Column(DateTime, default=_utcnow, onupdate=_utcnow)
@@ -59,6 +86,23 @@ class Documento(Base):
     fonte = Column(String, index=True)
     metadata_json = Column(JSON, nullable=True)
 
+    criado_em = Column(DateTime, default=_utcnow)
+
+
+class ExtracaoCampo(Base):
+    __tablename__ = "extracoes_campos"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    documento_id = Column(String, index=True, nullable=True)
+    oferta_id = Column(String, index=True, nullable=True)
+    campo = Column(String, index=True)
+    valor = Column(Text, nullable=True)
+    valor_normalizado = Column(Text, nullable=True)
+    confianca = Column(Float, nullable=True)
+    pagina = Column(Integer, nullable=True)
+    evidencia = Column(Text, nullable=True)
+    status_revisao = Column(String, default="pendente")
+    metadata_json = Column(JSON, nullable=True)
     criado_em = Column(DateTime, default=_utcnow)
 
 
@@ -89,9 +133,14 @@ class ScoreLog(Base):
     rating_pts = Column(Float, nullable=True)
     garantia_pts = Column(Float, nullable=True)
     liquidez_pts = Column(Float, nullable=True)
+    volume_pts = Column(Float, nullable=True)
+    lastro_pts = Column(Float, nullable=True)
+    issuer_presenca_pts = Column(Float, nullable=True)
     timing_pts = Column(Float, nullable=True)
     origem_pts = Column(Float, nullable=True)
     complexidade_pts = Column(Float, nullable=True)
+    prazo_reserva_pts = Column(Float, nullable=True)
+    duration_pts = Column(Float, nullable=True)
     decomposicao = Column(JSON, nullable=True)
     criado_em = Column(DateTime, default=_utcnow)
 

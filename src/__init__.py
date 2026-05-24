@@ -1,3 +1,7 @@
+import os
+
+os.environ.setdefault("LOKY_MAX_CPU_COUNT", str(os.cpu_count() or 1))
+
 from src.config import settings
 from src.db.engine import init_db, SessionLocal
 from src.models.raw import RawOffer, RawDocument

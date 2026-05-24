@@ -17,11 +17,15 @@ def _carregar_features():
         ofertas = session.query(Oferta).filter(
             Oferta.score_atratividade.isnot(None),
             Oferta.spread_curva_bps.isnot(None),
+            Oferta.is_taxa_estimada.isnot(True),
+            Oferta.is_rating_estimado.isnot(True),
+            Oferta.is_spread_estimado.isnot(True),
         ).all()
         X = []
         for o in ofertas:
+            spread = o.spread_curva_bps
             X.append([
-                o.spread_curva_bps or 0,
+                spread,
                 o.score_atratividade or 50,
                 o.volume_mm or 0,
             ])
@@ -83,7 +87,6 @@ def listar_anomalias(limite: int = 20) -> List[Dict[str, Any]]:
     try:
         ofertas = session.query(Oferta).filter(
             Oferta.score_atratividade.isnot(None),
-            Oferta.spread_curva_bps.isnot(None),
         ).all()
     finally:
         session.close()

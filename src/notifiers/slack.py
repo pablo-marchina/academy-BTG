@@ -11,13 +11,13 @@ logger = logging.getLogger(__name__)
 
 
 def enviar_slack(mensagem: str, channel: str = "#btg-inteligencia") -> bool:
-    token = settings.GROQ_API_KEY and settings.GROQ_API_KEY[:5]
+    token = settings.SLACK_BOT_TOKEN
     if not token:
         logger.warning("[Slack] Nenhum token Slack configurado")
         return False
 
     try:
-        client = WebClient(token=getattr(settings, "SLACK_BOT_TOKEN", ""))
+        client = WebClient(token=token)
         resp = client.chat_postMessage(channel=channel, text=mensagem)
         logger.info(f"[Slack] Mensagem enviada para {channel}")
         return True

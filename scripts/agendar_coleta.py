@@ -5,9 +5,10 @@ from pathlib import Path
 
 
 def instalar_windows():
+    main_py = Path(__file__).resolve().parent.parent / "main.py"
     comando = (
         f'schtasks /Create /SC DAILY /TN "BTGIntelligenceColeta" '
-        f'/TR "{sys.executable} {Path(__file__).resolve().parent.parent / 'main.py'}" '
+        f'/TR "{sys.executable} {main_py}" '
         f'/ST 08:00 /F'
     )
     subprocess.run(comando, shell=True)

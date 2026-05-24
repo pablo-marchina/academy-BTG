@@ -2,6 +2,9 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+.coverage
+.mypy_cache/
+.pytest_cache/
 .venv/
 venv/
 env/
@@ -15,6 +18,8 @@ env/
 data/pdfs/
 data/qdrant/
 data/*.db
+data/*.json
+data/modelos/*.joblib
 logs/
 context/
 *.log
@@ -22,3 +27,5 @@ context/
 # OS
 .DS_Store
 Thumbs.db
+desktop.ini
+.aider*

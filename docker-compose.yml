@@ -31,7 +31,6 @@ services:
       - "8501:8501"
     environment:
       - GROQ_API_KEY=${GROQ_API_KEY}
-      - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD}
     volumes:
       - ./data:/app/data
     restart: unless-stopped

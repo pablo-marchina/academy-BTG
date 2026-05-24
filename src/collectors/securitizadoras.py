@@ -1,6 +1,7 @@
 from __future__ import annotations
 import logging
 import re
+import asyncio
 from typing import List, Dict, Any, Optional
 from datetime import date, datetime
 
@@ -8,6 +9,7 @@ import httpx
 from lxml import html
 
 from ..models.raw import RawOffer, RawDocument
+from ..config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -44,14 +46,14 @@ class SecuritizadoraCollector:
 
     async def collect(self) -> List[Dict[str, Any]]:
         resultados = []
-        async with httpx.AsyncClient(timeout=30, headers=HEADERS, follow_redirects=True) as client:
-            for pid, cfg in SECURITIZADORAS.items():
-                try:
-                    ofertas = await self._coletar_uma(client, pid, cfg)
-                    resultados.extend(ofertas)
-                    logger.info(f"[{cfg['nome']}] {len(ofertas)} potenciais ofertas")
-                except Exception as e:
-                    logger.warning(f"[{cfg['nome']}] Erro: {e}")
+        timeout = httpx.Timeout(settings.REQUEST_TIMEOUT, connect=15)
+        async with httpx.AsyncClient(timeout=timeout, headers=HEADERS, follow_redirects=True) as client:
+            tarefas = [self._coletar_uma(client, pid, cfg) for pid, cfg in SECURITIZADORAS.items()]
+            for resultado in await asyncio.gather(*tarefas, return_exceptions=True):
+                if isinstance(resultado, Exception):
+                    logger.warning(f"[Securitizadoras] Erro: {resultado}")
+                    continue
+                resultados.extend(resultado)
         return resultados
 
     async def _coletar_uma(

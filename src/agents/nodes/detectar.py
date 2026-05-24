@@ -8,6 +8,11 @@ logger = logging.getLogger(__name__)
 
 
 async def node_detectar_pre_publica(state: PipelineState) -> PipelineState:
+    if state.get("demo", False):
+        state["detectacoes_pre_publica"] = []
+        logger.info("[Detectar] Modo demo — deteccao externa pulada")
+        return state
+
     detectacoes = []
     try:
         from ...collectors.securitizadoras import SecuritizadoraCollector

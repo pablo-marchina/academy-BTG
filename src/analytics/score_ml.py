@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional
 
 import joblib
+import pandas as pd
+import numpy as np
 
 from ..db.engine import SessionLocal
 from ..db.models import Oferta
@@ -39,15 +41,25 @@ def _carregar_treino() -> pd.DataFrame:
         ofertas = session.query(Oferta).filter(
             Oferta.score_atratividade.isnot(None),
             Oferta.spread_curva_bps.isnot(None),
+            Oferta.is_taxa_estimada.isnot(True),
+            Oferta.is_rating_estimado.isnot(True),
+            Oferta.is_spread_estimado.isnot(True),
         ).all()
         data = []
         for o in ofertas:
+            spread = o.spread_curva_bps
+            rating = _rating_num(o.rating)
+            produto = o.produto or ""
             data.append({
-                "spread_bps": o.spread_curva_bps or 0,
-                "rating_num": _rating_num(o.rating),
+                "spread_bps": spread,
+                "rating_num": rating,
                 "volume_mm": o.volume_mm or 0,
+                "duration_pts": o.duration_pts or 50,
+                "issuer_presenca_pts": o.issuer_presenca_pts or 50,
+                "lastro_pts": o.lastro_pts or 50,
+                "prazo_reserva_pts": o.prazo_reserva_pts or 50,
                 "score": o.score_atratividade or 50,
-                "produto": o.produto or "",
+                "produto": produto,
             })
         return pd.DataFrame(data)
     finally:
@@ -55,8 +67,6 @@ def _carregar_treino() -> pd.DataFrame:
 
 
 def treinar_modelo() -> Dict[str, Any]:
-    import pandas as pd
-    import numpy as np
     from sklearn.linear_model import Ridge
     from sklearn.ensemble import RandomForestRegressor
     from sklearn.model_selection import train_test_split, cross_val_score
@@ -71,7 +81,7 @@ def treinar_modelo() -> Dict[str, Any]:
 
     produto_dummies = pd.get_dummies(df["produto"], prefix="prod")
     X = pd.concat([
-        df[["spread_bps", "rating_num", "volume_mm"]],
+        df[["spread_bps", "rating_num", "volume_mm", "duration_pts", "issuer_presenca_pts", "lastro_pts", "prazo_reserva_pts"]],
         produto_dummies,
     ], axis=1)
     y = df["score"]
@@ -124,12 +134,20 @@ def prever_score(oferta: Dict[str, Any]) -> Dict[str, Any]:
     spread = oferta.get("spread_bps", oferta.get("spread_curva_bps", 0)) or 0
     rating = _rating_num(oferta.get("rating", ""))
     volume = oferta.get("volume_mm", 0) or 0
+    duration_pts = oferta.get("componentes", {}).get("duration_pts", 50)
+    issuer_presenca_pts = oferta.get("componentes", {}).get("issuer_presenca_pts", 50)
+    lastro_pts = oferta.get("componentes", {}).get("lastro_pts", 50)
+    prazo_reserva_pts = oferta.get("componentes", {}).get("prazo_reserva_pts", 50)
     produto = oferta.get("produto", "")
 
-    row = {"spread_bps": spread, "rating_num": rating, "volume_mm": volume}
+    row = {"spread_bps": spread, "rating_num": rating, "volume_mm": volume,
+           "duration_pts": duration_pts, "issuer_presenca_pts": issuer_presenca_pts,
+           "lastro_pts": lastro_pts, "prazo_reserva_pts": prazo_reserva_pts}
     for feat in _features:
         if feat.startswith("prod_"):
             row[feat] = 1 if feat == f"prod_{produto}" else 0
+        elif feat not in row:
+            row[feat] = 0
 
     X_pred = pd.DataFrame([row])[_features]
     score_pred = float(_modelo.predict(X_pred)[0])
@@ -155,6 +173,8 @@ def explicar_predicao(oferta: Dict[str, Any]) -> Dict[str, Any]:
     for feat in _features:
         if feat.startswith("prod_"):
             row[feat] = 1 if feat == f"prod_{produto}" else 0
+        elif feat not in row:
+            row[feat] = 0
 
     X_pred = pd.DataFrame([row])[_features]
     pred = _modelo.predict(X_pred)[0]

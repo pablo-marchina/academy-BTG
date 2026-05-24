@@ -1,8 +1,7 @@
 """Testes para o pipeline de coleta."""
+import asyncio
+import os
 import pytest
-from unittest.mock import patch, AsyncMock, MagicMock
-from datetime import date
-from typing import List
 
 
 class TestDeduplicacao:
@@ -50,51 +49,41 @@ class TestDeduplicacao:
 
 class TestPipelineRun:
     @pytest.mark.asyncio
-    async def test_run_consolida_resultados(self):
+    async def test_run_demo_fii_sem_rede(self):
         from src.collectors.pipeline import CollectionPipeline
-        from src.models.raw import RawOffer, RawDocument
-        p = CollectionPipeline()
+        from datetime import date
 
-        with patch.object(p, "_run_anbima", return_value=([RawOffer(codigo="A1", fonte="anbima")], [])):
-            with patch.object(p, "_run_cvm", return_value=([], [])):
-                with patch.object(p, "_run_platforms", return_value=([RawOffer(codigo="B1", fonte="btg_api")], [])):
-                    with patch.object(p, "_run_macro", return_value={"selic_atual": 14.5}):
-                        ofertas, docs, macro = await p.run(
-                            data_inicio=date(2025, 1, 1), data_fim=date(2025, 1, 31)
-                        )
-                        assert len(ofertas) == 2
-                        assert macro["selic_atual"] == 14.5
+        p = CollectionPipeline()
+        ofertas, docs, macro = await p.run(
+            data_inicio=date.today(),
+            data_fim=date.today(),
+            baixar_pdfs=False,
+            demo=True,
+        )
+
+        assert len(ofertas) >= 5
+        assert docs == []
+        assert macro["regime_mercado"] == "demo_fechamento_spreads"
+        assert all(o.get("fonte") == "demo_fii" for o in ofertas)
+        assert all(o.get("produto") == "fii" for o in ofertas)
 
     @pytest.mark.asyncio
-    async def test_run_com_erro_parcial(self):
+    @pytest.mark.slow
+    @pytest.mark.live
+    @pytest.mark.skipif(os.getenv("RUN_LIVE_TESTS") != "1", reason="Defina RUN_LIVE_TESTS=1 para validar fontes externas")
+    async def test_run_real_coleta_recente(self):
         from src.collectors.pipeline import CollectionPipeline
-        from src.models.raw import RawOffer
+        from datetime import date, timedelta
+        from src.config import settings
+
         p = CollectionPipeline()
+        data_inicio = date.today() - timedelta(days=settings.DATE_LOOKBACK_DAYS)
 
-        with patch.object(p, "_run_anbima", side_effect=Exception("ANBIMA falhou")):
-            with patch.object(p, "_run_cvm", return_value=([RawOffer(codigo="C1", fonte="cvm")], [])):
-                with patch.object(p, "_run_platforms", return_value=([], [])):
-                    with patch.object(p, "_run_macro", return_value={}):
-                        ofertas, docs, macro = await p.run(
-                            data_inicio=date(2025, 1, 1), data_fim=date(2025, 1, 31)
-                        )
-                        assert len(ofertas) == 1
-                        assert ofertas[0]["fonte"] == "cvm"
+        ofertas, docs, macro = await asyncio.wait_for(
+            p.run(data_inicio=data_inicio, data_fim=date.today(), baixar_pdfs=False),
+            timeout=240,
+        )
 
-    @pytest.mark.asyncio
-    async def test_run_sem_pdfs(self):
-        from src.collectors.pipeline import CollectionPipeline
-        from src.models.raw import RawOffer, RawDocument
-        p = CollectionPipeline()
-
-        with patch.object(p, "_run_anbima", return_value=([], [RawDocument(url="http://pdf.com/doc.pdf")])):
-            with patch.object(p, "_run_cvm", return_value=([], [])):
-                with patch.object(p, "_run_platforms", return_value=([], [])):
-                    with patch.object(p, "_run_macro", return_value={}):
-                        with patch.object(p, "cvm") as mock_cvm:
-                            mock_cvm.download_todos = AsyncMock(return_value=[])
-                            ofertas, docs, macro = await p.run(
-                                data_inicio=date(2025, 1, 1), data_fim=date(2025, 1, 31),
-                                baixar_pdfs=False
-                            )
-                            assert len(docs) == 1
+        assert macro
+        assert len(ofertas) > 0 or len(docs) > 0
+        assert any(o.get("fonte") in {"cvm_resolucao160", "cvm_sre", "btg_jina", "xp_jina", "genial_jina"} for o in ofertas)

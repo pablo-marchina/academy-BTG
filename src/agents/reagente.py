@@ -15,6 +15,7 @@ with warnings.catch_warnings():
     from langgraph.prebuilt import create_react_agent
 
 from ..config import settings
+from .tools_graphrag import graph_query, semantic_search, similar_offerings, market_overview
 
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "cvm"
@@ -176,6 +177,10 @@ def build_agent():
         buscar_ofertas_cvm,
         carteira_recomendada_xp,
         investimentos_meelion,
+        graph_query,
+        semantic_search,
+        similar_offerings,
+        market_overview,
     ]
 
     system_prompt = """Você é um analista de mercado financeiro especializado em ofertas primárias de renda fixa no Brasil.
@@ -184,13 +189,23 @@ Você tem acesso a dados reais:
 - Base CVM (Resolução 160): 13.015 ofertas registradas de 2023 a 2026
 - Carteira recomendada da XP Investimentos para Maio 2026
 - Investimentos disponíveis no comparador Meelion (scraping ao vivo)
+- GraphRAG: grafo de conhecimento com emissores, coordenadores, ofertas e relacionamentos
+- Busca semântica: ofertas similares por similaridade de texto
+
+Ferramentas:
+- resumo_mercado_cvm: dados agregados CVM
+- buscar_ofertas_cvm: filtrar ofertas CVM por tipo/líder/ano
+- graph_query: perguntas sobre relacionamentos (emissor ↔ coordenador)
+- semantic_search: encontrar ofertas similares por descrição
+- market_overview: resumo do mercado via grafo
+- similar_offerings: contexto geral do mercado
 
 Ao responder:
 - Sempre consulte as ferramentas disponíveis antes de responder sobre dados concretos
+- Para perguntas sobre relacionamentos, use graph_query
+- Para ofertas similares, use semantic_search
 - Cite volumes em reais (ex: R$ 2,3 bilhões) e use linguagem técnica mas acessível
-- Quando relevante, compare fontes diferentes (ex: o que a CVM registrou vs o que a XP recomenda)
-- Seja objetivo: números primeiro, interpretação depois
-- Se o usuário pedir algo que seus dados não cobrem, diga claramente o que está fora do escopo"""
+- Seja objetivo: números primeiro, interpretação depois"""
 
     return create_react_agent(llm, tools, prompt=system_prompt)
 
