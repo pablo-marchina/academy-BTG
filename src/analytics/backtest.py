@@ -1,10 +1,11 @@
 from __future__ import annotations
-import logging
-from typing import Dict, Any, List
 
+import logging
+from typing import Any, Dict, List
+
+import numpy as np
 import pandas as pd
 from sklearn.linear_model import LinearRegression
-import numpy as np
 
 from ..db.engine import SessionLocal
 from ..db.models import Oferta, ScoreLog

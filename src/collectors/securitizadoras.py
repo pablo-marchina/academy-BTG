@@ -1,15 +1,16 @@
 from __future__ import annotations
+
+import asyncio
 import logging
 import re
-import asyncio
-from typing import List, Dict, Any, Optional
 from datetime import date, datetime
+from typing import Any, Dict, List, Optional
 
 import httpx
 from lxml import html
 
-from ..models.raw import RawOffer, RawDocument
 from ..config import settings
+from ..models.raw import RawDocument, RawOffer
 
 logger = logging.getLogger(__name__)
 

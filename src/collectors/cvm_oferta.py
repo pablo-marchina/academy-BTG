@@ -1,7 +1,13 @@
-import httpx, zipfile, io, pandas as pd, logging
+import io
+import logging
+import zipfile
 from datetime import datetime
-from typing import List, Tuple, Optional
-from ..models.raw import RawOffer, RawDocument
+from typing import List, Optional, Tuple
+
+import httpx
+import pandas as pd
+
+from ..models.raw import RawDocument, RawOffer
 
 logger = logging.getLogger(__name__)
 

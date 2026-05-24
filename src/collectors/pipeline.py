@@ -6,21 +6,21 @@ Retorna (ofertas, documentos, macro_context) consolidados e deduplicados.
 import asyncio
 import logging
 from datetime import date, timedelta
-from typing import List, Tuple, Dict
+from typing import Dict, List, Tuple
 
+from ..analytics.produto_map import normalizar_produto as _normalizar_produto_central
+from ..config import settings
+from ..models.raw import RawDocument, RawOffer
 from .anbima import ANBIMACollector
 from .bcb_collector import BCBCollector
+from .calendar_br import eh_dia_util
 from .cvm import CVMCollector
 from .cvm_oferta import coletar_ofertas_cvm
 from .cvm_sre import CVMSRECollector
-from .platforms import PlatformCollector
-from .jina_scraper import JinaScraper
 from .demo import coletar_demo_fii
 from .fii_indicadores import carregar_indicadores_fii, enriquecer_ofertas_fii
-from ..models.raw import RawOffer, RawDocument
-from ..config import settings
-from .calendar_br import eh_dia_util
-from ..analytics.produto_map import normalizar_produto as _normalizar_produto_central
+from .jina_scraper import JinaScraper
+from .platforms import PlatformCollector
 
 logger = logging.getLogger(__name__)
 

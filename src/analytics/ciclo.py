@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-
 STATUS_VALIDOS = {"nova", "em_reserva", "encerrada", "liquidada", "sem_cronograma"}
 
 

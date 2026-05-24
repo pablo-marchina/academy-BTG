@@ -1,11 +1,11 @@
-from .coletar import node_coletar
-from .extrair import node_extrair_documentos
-from .persistir import node_persistir
-from .analisar import node_analisar
-from .persistir_scores import node_persistir_scores
-from .graphrag_index import node_graphrag_index
-from .detectar import node_detectar_pre_publica
 from .alertar import node_alertar
+from .analisar import node_analisar
+from .coletar import node_coletar
+from .detectar import node_detectar_pre_publica
+from .extrair import node_extrair_documentos
+from .graphrag_index import node_graphrag_index
+from .persistir import node_persistir
+from .persistir_scores import node_persistir_scores
 from .sintetizar import node_sintetizar
 
 __all__ = [

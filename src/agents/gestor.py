@@ -1,28 +1,29 @@
 from __future__ import annotations
+
 import asyncio
 import inspect
 import logging
 import time
 from datetime import date, timedelta
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
-from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, StateGraph
 
-from .state import PipelineState
-from .nodes import (
-    node_coletar,
-    node_extrair_documentos,
-    node_persistir,
-    node_analisar,
-    node_persistir_scores,
-    node_graphrag_index,
-    node_detectar_pre_publica,
-    node_alertar,
-    node_sintetizar,
-)
 from ..config import settings
 from ..utils.serialization import to_json_safe
+from .nodes import (
+    node_alertar,
+    node_analisar,
+    node_coletar,
+    node_detectar_pre_publica,
+    node_extrair_documentos,
+    node_graphrag_index,
+    node_persistir,
+    node_persistir_scores,
+    node_sintetizar,
+)
+from .state import PipelineState
 
 logger = logging.getLogger(__name__)
 
@@ -149,9 +150,10 @@ async def run_pipeline(
 
     if not force:
         try:
+            from sqlalchemy import func
+
             from ..db.engine import SessionLocal, init_db
             from ..db.models import PipelineRun
-            from sqlalchemy import func
             init_db()
             session = SessionLocal()
             ultimo = session.query(func.max(PipelineRun.criado_em)).filter(

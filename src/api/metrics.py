@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 import time
-from prometheus_client import Counter, Histogram, Gauge, generate_latest, REGISTRY
+
+from prometheus_client import REGISTRY, Counter, Gauge, Histogram, generate_latest
 
 oferta_coletadas = Counter("btg_ofertas_coletadas_total", "Total de ofertas coletadas", ["fonte"])
 pipeline_duration = Histogram("btg_pipeline_duration_seconds", "Duracao do pipeline", buckets=[10, 30, 60, 120, 300, 600, 1800])

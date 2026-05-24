@@ -1,6 +1,6 @@
 from __future__ import annotations
-from datetime import date, timedelta
 
+from datetime import date, timedelta
 
 FERIADOS_B3_2026 = {
     date(2026, 1, 1): "Confraternizacao Universal",

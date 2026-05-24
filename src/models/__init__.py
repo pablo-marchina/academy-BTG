@@ -1,3 +1,3 @@
-from .raw import RawOffer, RawDocument
+from .raw import RawDocument, RawOffer
 
 __all__ = ["RawOffer", "RawDocument"]

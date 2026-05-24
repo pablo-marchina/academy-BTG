@@ -1,6 +1,7 @@
 from __future__ import annotations
+
 import logging
-from typing import Dict, Any
+from typing import Any, Dict
 
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError

@@ -1,13 +1,16 @@
 from __future__ import annotations
-import logging
-from typing import List
-from pathlib import Path
 
+import logging
+from pathlib import Path
+from typing import List, Optional
+
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_groq import ChatGroq
-from langchain_core.messages import SystemMessage, HumanMessage
 
 from ..config import settings
 from ..models.extracted import ExtracaoResult
+from .prospecto import amostrar_texto, extrair_paginas_pdf, extrair_texto_pdf
+from .schema import ProspectoEssencial, avaliar_completeza, validar_campo
 
 
 def _parse_int(v) -> Optional[int]:
@@ -57,8 +60,6 @@ def _parse_volume_mm(v) -> Optional[float]:
         return round(float(s), 2) * 1e6
     except (ValueError, TypeError):
         return None
-from .prospecto import extrair_texto_pdf, extrair_paginas_pdf, amostrar_texto
-from .schema import ProspectoEssencial, validar_campo, avaliar_completeza
 
 logger = logging.getLogger(__name__)
 

@@ -1,7 +1,8 @@
 from __future__ import annotations
+
 import logging
-from typing import Dict, Any, List
 from collections import Counter
+from typing import Any, Dict, List
 
 from ..db.engine import SessionLocal
 from ..db.models import Oferta

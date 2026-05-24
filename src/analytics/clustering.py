@@ -1,8 +1,10 @@
 from __future__ import annotations
+
 import logging
 import os
 import warnings
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
+
 import numpy as np
 
 logger = logging.getLogger(__name__)
@@ -92,8 +94,8 @@ def clusterizar_ofertas(
         module="joblib.externals.loky.backend.context",
     )
 
-    from sklearn.preprocessing import StandardScaler
     from sklearn.cluster import DBSCAN
+    from sklearn.preprocessing import StandardScaler
 
     scaler = StandardScaler()
     X_scaled = scaler.fit_transform(X)

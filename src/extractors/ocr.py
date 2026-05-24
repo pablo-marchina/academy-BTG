@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import logging
 import subprocess
 from pathlib import Path
@@ -25,9 +26,10 @@ def extrair_texto_ocr(caminho_pdf: str, max_paginas: int = 10) -> Tuple[str, int
             imagens.append(img_bytes)
         doc.close()
 
+        import io
+
         import pytesseract
         from PIL import Image
-        import io
 
         textos = []
         for img_bytes in imagens:

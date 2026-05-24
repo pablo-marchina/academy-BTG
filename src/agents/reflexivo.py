@@ -1,10 +1,11 @@
 from __future__ import annotations
-import logging
-from typing import Dict, Any, Optional
-from pathlib import Path
 
+import logging
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from ..extractors.schema import CAMPOS_EXATOS, CAMPOS_NUMERICOS, CAMPOS_SEMANTICOS, avaliar_completeza
 from ..extractors.structured import extrair_prospecto
-from ..extractors.schema import avaliar_completeza, CAMPOS_NUMERICOS, CAMPOS_EXATOS, CAMPOS_SEMANTICOS
 
 logger = logging.getLogger(__name__)
 

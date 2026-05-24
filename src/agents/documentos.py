@@ -1,7 +1,8 @@
 from __future__ import annotations
+
 import logging
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import Any, Dict, List
 
 from ..config import settings
 from ..extractors.structured import extrair_prospecto

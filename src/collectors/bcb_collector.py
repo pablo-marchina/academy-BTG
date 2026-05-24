@@ -3,10 +3,12 @@ Coletor BCB com fallback HTTP.
 Usa bcb.sgs (thread) com fallback para API pública do BCB via HTTP.
 """
 from __future__ import annotations
-from typing import Optional, Dict
-from datetime import date, timedelta
+
 import asyncio
 import logging
+from datetime import date, timedelta
+from typing import Dict, Optional
+
 import httpx
 import pandas as pd
 from bcb import sgs

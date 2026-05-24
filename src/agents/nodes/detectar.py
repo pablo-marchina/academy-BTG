@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import asyncio
 import logging
 
@@ -15,8 +16,8 @@ async def node_detectar_pre_publica(state: PipelineState) -> PipelineState:
 
     detectacoes = []
     try:
-        from ...collectors.securitizadoras import SecuritizadoraCollector
         from ...collectors.ri_empresas import RICollector
+        from ...collectors.securitizadoras import SecuritizadoraCollector
 
         sec = SecuritizadoraCollector()
         ri = RICollector()

@@ -1,7 +1,9 @@
 from __future__ import annotations
+
 import json
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Float, DateTime, Text, JSON, Integer, Date, Boolean
+
+from sqlalchemy import JSON, Boolean, Column, Date, DateTime, Float, Integer, String, Text
 
 
 def _utcnow():

@@ -1,9 +1,10 @@
 from __future__ import annotations
-import logging
-from typing import Dict, Any, List
 
-from .telegram import alertar_melhores_ofertas, formatar_alerta_oferta, enviar_mensagem
+import logging
+from typing import Any, Dict, List
+
 from .slack import enviar_alerta_slack
+from .telegram import alertar_melhores_ofertas, enviar_mensagem, formatar_alerta_oferta
 from .whatsapp import alertar_via_whatsapp
 
 logger = logging.getLogger(__name__)

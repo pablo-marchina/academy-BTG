@@ -1,8 +1,9 @@
 from __future__ import annotations
+
 import logging
 import re
-from typing import List, Dict, Any
 from datetime import datetime
+from typing import Any, Dict, List
 
 import httpx
 from lxml import html

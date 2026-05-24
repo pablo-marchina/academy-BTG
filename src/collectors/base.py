@@ -1,9 +1,10 @@
 from __future__ import annotations
+
 import asyncio
 import logging
 import random
 from abc import ABC
-from typing import Optional, Dict
+from typing import Dict, Optional
 
 import httpx
 

@@ -1,11 +1,12 @@
 from __future__ import annotations
+
 import logging
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 import joblib
-import pandas as pd
 import numpy as np
+import pandas as pd
 
 from ..db.engine import SessionLocal
 from ..db.models import Oferta
@@ -67,10 +68,10 @@ def _carregar_treino() -> pd.DataFrame:
 
 
 def treinar_modelo() -> Dict[str, Any]:
-    from sklearn.linear_model import Ridge
     from sklearn.ensemble import RandomForestRegressor
-    from sklearn.model_selection import train_test_split, cross_val_score
+    from sklearn.linear_model import Ridge
     from sklearn.metrics import mean_absolute_error, r2_score
+    from sklearn.model_selection import cross_val_score, train_test_split
     global _modelo, _features, _score_medio_historico
 
     df = _carregar_treino()

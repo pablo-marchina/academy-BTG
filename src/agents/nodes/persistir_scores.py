@@ -1,10 +1,11 @@
 from __future__ import annotations
+
 import logging
 
-from ..state import PipelineState
 from ...analytics.ciclo import inferir_status_ciclo
 from ...db.engine import SessionLocal, init_db
-from ...db.models import ScoreLog, Oferta
+from ...db.models import Oferta, ScoreLog
+from ..state import PipelineState
 
 logger = logging.getLogger(__name__)
 

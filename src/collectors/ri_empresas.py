@@ -1,12 +1,14 @@
 from __future__ import annotations
+
+import asyncio
 import logging
 import re
-import asyncio
-from typing import List, Dict, Any
 from datetime import datetime
+from typing import Any, Dict, List
 
 import httpx
 from lxml import html
+
 from ..config import settings
 
 logger = logging.getLogger(__name__)

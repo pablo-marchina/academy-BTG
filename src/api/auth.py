@@ -1,14 +1,17 @@
 from __future__ import annotations
-import os
+
 import json
 import logging
+import os
 import secrets
 from pathlib import Path
-from fastapi import Request, HTTPException, Security
+
+from fastapi import HTTPException, Request, Security
 
 logger = logging.getLogger(__name__)
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from typing import Optional, Set
+
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 API_KEYS: Set[str] = set()
 API_KEYS_FILE = Path("data/api_keys.json")

@@ -1,8 +1,10 @@
 from __future__ import annotations
-from pathlib import Path
-from sqlalchemy import create_engine, event
-from sqlalchemy.orm import sessionmaker, scoped_session, declarative_base
+
 import os
+from pathlib import Path
+
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import declarative_base, scoped_session, sessionmaker
 
 from ..config import settings
 
@@ -42,7 +44,7 @@ def get_session():
 
 
 def init_db():
-    from .models import Oferta, Documento, MacroDiaria, ScoreLog, ExtracaoCampo
+    from .models import Documento, ExtracaoCampo, MacroDiaria, Oferta, ScoreLog
     Base.metadata.create_all(bind=engine)
     _migrar_colunas(engine)
 

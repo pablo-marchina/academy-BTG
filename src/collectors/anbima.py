@@ -5,14 +5,16 @@ Fix: Authorization: Basic base64(client_id:client_secret) + body JSON
      (não form-encoded como estava antes)
 """
 from __future__ import annotations
+
 import base64
-from typing import List, Tuple, Optional
-from datetime import date, datetime, timedelta
 import logging
+from datetime import date, datetime, timedelta
+from typing import List, Optional, Tuple
+
 import httpx
 
-from ..models.raw import RawOffer, RawDocument
 from ..config import settings
+from ..models.raw import RawDocument, RawOffer
 from .base import BaseCollector
 
 logger = logging.getLogger(__name__)
@@ -138,7 +140,7 @@ class ANBIMACollector(BaseCollector):
                     return "", 0
                 body = resp.json()
                 return body.get("access_token", ""), int(body.get("expires_in", 3600))
-        except Exception as e:
+        except Exception:
             return "", 0
 
     # ------------------------------------------------------------------ #

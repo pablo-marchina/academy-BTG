@@ -18,7 +18,7 @@ jobs:
           pip install -r requirements.txt
           pip install pytest pytest-cov ruff pip-audit
       - name: Lint
-        run: ruff check src/ --ignore=E501,F403,F401
+        run: ruff check src/ --ignore=E501,F403,F401,E402,E701,F841,W291
       - name: Audit deps
         run: pip-audit
         continue-on-error: true

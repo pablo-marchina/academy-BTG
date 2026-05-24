@@ -1,33 +1,36 @@
 ﻿from __future__ import annotations
+
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Query, HTTPException, Depends, Request
-from typing import Optional, List
 from datetime import date
+from typing import List, Optional
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 
 from ..config import settings
 
 logger = logging.getLogger(__name__)
 from sqlalchemy.orm import Session
 
-from ..db.engine import init_db, get_session
-from ..db.models import Oferta, MacroDiaria
-from ..analytics.matching import PerfilInvestidor, calcular_match
-from ..analytics.score_xgb import prever_xgboost, treinar_xgboost, explicar_xgboost
 from ..analytics.anomalies import detectar_anomalia, listar_anomalias, treinar_deteccao_anomalias
+from ..analytics.matching import PerfilInvestidor, calcular_match
 from ..analytics.score_ml import treinar_modelo
+from ..analytics.score_xgb import explicar_xgboost, prever_xgboost, treinar_xgboost
+from ..db.engine import get_session, init_db
+from ..db.models import MacroDiaria, Oferta
+from .auth import verificar_api_key
 from .metrics import export_metrics
 from .middleware import RateLimitMiddleware
-from .auth import verificar_api_key
 from .schemas import (
-    OfertaResponse,
+    GraphRAGQueryRequest,
+    HealthResponse,
     MacroResponse,
     MatchResponse,
-    StatsResponse,
+    OfertaResponse,
     PipelineRunResponse,
-    HealthResponse,
-    GraphRAGQueryRequest,
+    StatsResponse,
 )
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -189,7 +192,7 @@ def detalhe_oferta_360(codigo: str, db: Session = Depends(get_session), _=Depend
     if not o:
         raise HTTPException(404, "Oferta nao encontrada")
 
-    from ..db.models import ScoreLog, Documento, ExtracaoCampo
+    from ..db.models import Documento, ExtracaoCampo, ScoreLog
     log = db.query(ScoreLog).filter(ScoreLog.oferta_id == codigo).order_by(ScoreLog.criado_em.desc()).first()
     docs = db.query(Documento).filter(Documento.oferta_id == codigo).all()
     evidencias = _dedup_evidencias(db.query(ExtracaoCampo).filter(ExtracaoCampo.oferta_id == codigo).all())
@@ -447,7 +450,6 @@ async def pipeline_run(
     _=Depends(verificar_api_key),
 ):
     from ..agents.gestor import run_pipeline
-    from datetime import date
     di = date.fromisoformat(data_inicio) if data_inicio else None
     df = date.fromisoformat(data_fim) if data_fim else None
     resultado = await run_pipeline(data_inicio=di, data_fim=df, force=force, demo=demo, baixar_pdfs=not demo)

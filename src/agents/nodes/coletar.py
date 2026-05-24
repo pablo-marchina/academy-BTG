@@ -1,9 +1,10 @@
 from __future__ import annotations
+
 import logging
 
-from ..state import PipelineState
 from ...collectors.pipeline import CollectionPipeline
 from ...utils.serialization import to_json_safe
+from ..state import PipelineState
 
 logger = logging.getLogger(__name__)
 

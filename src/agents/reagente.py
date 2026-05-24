@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import json
 import os
 import unicodedata
@@ -15,8 +16,7 @@ with warnings.catch_warnings():
     from langgraph.prebuilt import create_react_agent
 
 from ..config import settings
-from .tools_graphrag import graph_query, semantic_search, similar_offerings, market_overview
-
+from .tools_graphrag import graph_query, market_overview, semantic_search, similar_offerings
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "cvm"
 

@@ -1,13 +1,14 @@
 ﻿from __future__ import annotations
+
+import json
 import logging
 import uuid
-import json
 from datetime import date, datetime
 
-from ..state import PipelineState
 from ...analytics.ciclo import inferir_status_ciclo
 from ...db.engine import SessionLocal, init_db
-from ...db.models import Oferta, Documento, MacroDiaria, ExtracaoCampo
+from ...db.models import Documento, ExtracaoCampo, MacroDiaria, Oferta
+from ..state import PipelineState
 
 logger = logging.getLogger(__name__)
 

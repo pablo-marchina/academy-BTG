@@ -1,7 +1,8 @@
 from __future__ import annotations
+
 import logging
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Any, Dict, List
 
 import joblib
 
@@ -78,8 +79,8 @@ def _carregar_modelo():
 def treinar_xgboost() -> Dict[str, Any]:
     import pandas as pd
     import xgboost as xgb
-    from sklearn.model_selection import train_test_split
     from sklearn.metrics import mean_absolute_error, r2_score
+    from sklearn.model_selection import train_test_split
     global _modelo_xgb, _features_xgb, _score_medio, _metricas
 
     df = _carregar_dados()

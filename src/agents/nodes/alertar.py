@@ -1,9 +1,10 @@
 from __future__ import annotations
+
 import logging
 
-from ..state import PipelineState
-from ...notifiers.telegram import alertar_melhores_ofertas
 from ...config import settings
+from ...notifiers.telegram import alertar_melhores_ofertas
+from ..state import PipelineState
 
 logger = logging.getLogger(__name__)
 

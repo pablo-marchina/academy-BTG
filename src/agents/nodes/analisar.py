@@ -1,11 +1,12 @@
 from __future__ import annotations
+
 import logging
 from collections import Counter
 
-from ..state import PipelineState
 from ...analytics import normalizacao
-from ...analytics.score import calcular_score
 from ...analytics.clustering import clusterizar_ofertas
+from ...analytics.score import calcular_score
+from ..state import PipelineState
 
 logger = logging.getLogger(__name__)
 

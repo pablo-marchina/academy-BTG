@@ -1,8 +1,9 @@
 from __future__ import annotations
+
 import hashlib
 import logging
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 
 from ..config import settings
 
@@ -30,7 +31,7 @@ def _get_model():
     return _model
 
 
-def _get_client() -> QdrantClient:
+def _get_client() -> Any:
     from qdrant_client import QdrantClient
     path = Path(settings.QDRANT_PATH)
     path.mkdir(parents=True, exist_ok=True)
@@ -38,7 +39,7 @@ def _get_client() -> QdrantClient:
 
 
 def _init_colecoes(client):
-    from qdrant_client.models import VectorParams, Distance
+    from qdrant_client.models import Distance, VectorParams
     for nome, dim in COLECOES.items():
         try:
             col = client.get_collection(nome)
@@ -187,7 +188,7 @@ def buscar_ofertas_similares(
     limite: int = 10,
     score_min: float = 0.0,
 ) -> List[Dict[str, Any]]:
-    from qdrant_client.models import Filter, FieldCondition, MatchValue, Range
+    from qdrant_client.models import FieldCondition, Filter, MatchValue, Range
 
     client = _get_client()
     vec = _gerar_embedding(query)

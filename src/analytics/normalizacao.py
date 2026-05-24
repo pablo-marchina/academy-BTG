@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime
 from typing import Any, Dict, Optional
 
-from .produto_map import normalizar_produto, LIQUIDEZ_POR_PRODUTO
+from .produto_map import LIQUIDEZ_POR_PRODUTO, normalizar_produto
 
 logger = logging.getLogger(__name__)
 

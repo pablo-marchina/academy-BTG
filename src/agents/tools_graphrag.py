@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import logging
 from typing import Optional
 
@@ -112,6 +113,6 @@ def market_overview() -> str:
         f"Total de coordenadores: {r['total_coordenadores']}\n\n"
         f"Top coordenadores:\n" +
         "\n".join(f"  {i+1}. {n} ({c} ofertas)" for i, (n, c) in enumerate(r.get("top_coordenadores", [])[:5])) +
-        f"\n\nTop emissores:\n" +
+        "\n\nTop emissores:\n" +
         "\n".join(f"  {i+1}. {n} ({c} ofertas)" for i, (n, c) in enumerate(r.get("top_emissores", [])[:5]))
     )

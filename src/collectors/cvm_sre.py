@@ -1,16 +1,17 @@
 from __future__ import annotations
+
 import asyncio
 import hashlib
 import logging
 import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import List, Tuple, Optional
+from typing import List, Optional, Tuple
 
 import httpx
 
-from ..models.raw import RawOffer, RawDocument
 from ..config import settings
+from ..models.raw import RawDocument, RawOffer
 
 logger = logging.getLogger(__name__)
 

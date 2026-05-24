@@ -1,6 +1,7 @@
 from __future__ import annotations
-import logging
+
 import json
+import logging
 import os
 from datetime import datetime, timezone
 
@@ -40,6 +41,6 @@ def setup_sentry():
                 environment=os.environ.get("ENV", "development"),
                 traces_sample_rate=0.1,
             )
-            logger.info(f"[Sentry] SDK inicializado")
+            logger.info("[Sentry] SDK inicializado")
         except Exception as e:
             logger.debug(f"[Sentry] Nao configurado: {e}")

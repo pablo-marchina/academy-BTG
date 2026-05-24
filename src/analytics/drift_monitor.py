@@ -1,8 +1,10 @@
 from __future__ import annotations
+
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
+
 from ..analytics.score_ml import prever_score
 from ..analytics.score_xgb import prever_xgboost
 from ..db.engine import SessionLocal

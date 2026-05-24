@@ -4,16 +4,20 @@ Fix: descobre dinamicamente os arquivos disponíveis no diretório
      em vez de assumir nome fixo que pode não existir.
 """
 from __future__ import annotations
-from typing import List, Tuple, Optional
+
+import hashlib
+import io
+import logging
+import re
 from datetime import date, datetime, timedelta
-import hashlib, io, logging, re
 from pathlib import Path
+from typing import List, Optional, Tuple
 
 import httpx
 import pandas as pd
 
-from ..models.raw import RawOffer, RawDocument
 from ..config import settings
+from ..models.raw import RawDocument, RawOffer
 
 logger = logging.getLogger(__name__)
 

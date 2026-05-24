@@ -1,6 +1,7 @@
 from __future__ import annotations
+
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +150,7 @@ def calcular_match(
     prazo_meses = 12
     if vencimento and len(str(vencimento)) >= 10:
         try:
-            from datetime import datetime, date
+            from datetime import date, datetime
             if isinstance(vencimento, date):
                 prazo_meses = max((vencimento - date.today()).days // 30, 1)
             else:

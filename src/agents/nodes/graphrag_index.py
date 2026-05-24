@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import logging
 
 from ..state import PipelineState
@@ -17,8 +18,8 @@ def node_graphrag_index(state: PipelineState) -> PipelineState:
         return state
 
     try:
-        from ...vectorstore.qdrant_store import indexar_ofertas_batch
         from ...vectorstore.graphrag import get_graphrag
+        from ...vectorstore.qdrant_store import indexar_ofertas_batch
 
         n = indexar_ofertas_batch(ofertas)
         logger.info(f"[GraphRAG] {n} ofertas indexadas no Qdrant")

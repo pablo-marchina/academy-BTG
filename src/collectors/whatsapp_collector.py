@@ -1,12 +1,13 @@
 from __future__ import annotations
-import logging
-import json
-import re
-from typing import List, Optional
-from datetime import datetime
 
-from langchain_groq import ChatGroq
+import json
+import logging
+import re
+from datetime import datetime
+from typing import List, Optional
+
 from langchain_core.messages import HumanMessage
+from langchain_groq import ChatGroq
 
 from ..config import settings
 from ..models.raw import RawOffer

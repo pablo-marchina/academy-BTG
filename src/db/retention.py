@@ -1,9 +1,10 @@
 from __future__ import annotations
+
 import logging
 from datetime import datetime, timedelta, timezone
 
 from ..db.engine import SessionLocal
-from ..db.models import ScoreLog, MacroDiaria
+from ..db.models import MacroDiaria, ScoreLog
 
 logger = logging.getLogger(__name__)
 

@@ -1,11 +1,13 @@
 from __future__ import annotations
-import httpx
+
 import logging
 import re
-from typing import List, Tuple, Optional
 from datetime import datetime
+from typing import List, Optional, Tuple
 
-from ..models.raw import RawOffer, RawDocument
+import httpx
+
+from ..models.raw import RawDocument, RawOffer
 
 logger = logging.getLogger(__name__)
 
