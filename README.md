@@ -106,7 +106,6 @@ Copie `.env.example` para `.env` e configure:
 - [Agentes](docs/AGENTS.md)
 - [Demo](docs/DEMO.md)
 - [Entrega](docs/ENTREGA.md)
-- [Revisao e Plano Ideal](docs/revisao-e-plano-produto-ideal.md)
 
 ## Licença
 
