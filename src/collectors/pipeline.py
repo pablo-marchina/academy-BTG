@@ -18,7 +18,12 @@ from .cvm import CVMCollector
 from .cvm_oferta import coletar_ofertas_cvm
 from .cvm_sre import CVMSRECollector
 from .demo import coletar_demo_fii
-from .fii_indicadores import carregar_indicadores_fii, enriquecer_ofertas_fii
+from .fii_indicadores import (
+    carregar_indicadores_fii,
+    coletar_indicadores_fii_fontes_oficiais,
+    enriquecer_ofertas_fii,
+    mesclar_indicadores_fii,
+)
 from .jina_scraper import JinaScraper
 from .platforms import PlatformCollector
 
@@ -142,7 +147,7 @@ class CollectionPipeline:
         todas_ofertas = self._deduplicar(todas_ofertas)
 
         todas_ofertas = self._normalizar_produtos(todas_ofertas)
-        todas_ofertas = self._enriquecer_fiis(todas_ofertas)
+        todas_ofertas = await self._enriquecer_fiis(todas_ofertas)
 
         logger.info(
             f"[Pipeline] Concluído: {len(todas_ofertas)} ofertas únicas, "
@@ -233,11 +238,27 @@ class CollectionPipeline:
         return ofertas
 
     @staticmethod
-    def _enriquecer_fiis(ofertas: List[RawOffer]) -> List[RawOffer]:
-        if not settings.FII_INDICADORES_PATH:
-            return ofertas
+    async def _enriquecer_fiis(ofertas: List[RawOffer]) -> List[RawOffer]:
+        indicadores = {}
+        tickers = [
+            str((o.metadata or {}).get("ticker") or o.codigo or o.emissor or "")
+            for o in ofertas
+            if str(o.produto or "").lower() == "fii" or (o.metadata or {}).get("ticker") or o.codigo
+        ]
+        try:
+            indicadores.update(
+                await coletar_indicadores_fii_fontes_oficiais(
+                    tickers,
+                )
+            )
+        except Exception as e:
+            logger.warning("[Pipeline] Fontes oficiais FII indisponiveis: %s", e)
 
-        indicadores = carregar_indicadores_fii(settings.FII_INDICADORES_PATH)
+        if not settings.FII_INDICADORES_PATH:
+            return enriquecer_ofertas_fii(ofertas, indicadores) if indicadores else ofertas
+
+        for ticker, indicador_local in carregar_indicadores_fii(settings.FII_INDICADORES_PATH).items():
+            indicadores[ticker] = mesclar_indicadores_fii(indicador_local, indicadores.get(ticker))
         if not indicadores:
             return ofertas
 

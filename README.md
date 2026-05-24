@@ -79,7 +79,19 @@ O modo demo carrega cinco ofertas FII com DY, P/VP, patrimônio, preço de ofert
 
 ## Indicadores FII
 
-Para enriquecer ofertas FII reais com indicadores de mercado exportados de uma fonte confiavel, configure `FII_INDICADORES_PATH` apontando para um arquivo `.html` ou `.csv` com colunas como ticker/papel, segmento, dividend yield, P/VP, patrimonio, liquidez diaria e cotacao. O pipeline preserva dados ja extraidos da oferta e completa apenas campos ausentes.
+O pipeline consulta fontes reais para enriquecer FIIs:
+
+- B3: lista de FIIs listados (`https://sistemaswebb3-listados.b3.com.br/fundsListedPage/FII`)
+- CVM Dados Abertos: `fie-medidas`, `fii-doc-inf_mensal` e `adm_fii-cad`
+- Fundamentus gratuito: `https://www.fundamentus.com.br/detalhes.php?interface=mobile&papel=TICKER` para DY, P/VP, preco, patrimonio e segmento
+
+O enriquecimento registra `fonte_indicadores_fii` e `fontes_indicadores_fii` no metadata de cada oferta, permitindo auditar a origem de cada campo. O projeto nao estima nem aproxima dados financeiros: campos entram quando sao observados em fonte identificada ou em arquivo local explicitamente validado pelo time. Quando uma fonte gratuita nao fornece um campo, o sistema deixa a lacuna em aberto em vez de inventar valor. Como B3/CVM abertas nao entregam todos os indicadores calculados prontos por ticker, `FII_INDICADORES_PATH` existe apenas para o time informar explicitamente um arquivo local validado. Configure um arquivo `.html` ou `.csv` com colunas como ticker/papel, segmento, dividend yield, P/VP, patrimonio, liquidez diaria, cotacao e fonte. A entrega inclui `data/indicadores_fii.example.csv` somente como exemplo/demo de formato, nao como fallback padrao:
+
+```env
+FII_INDICADORES_PATH=
+```
+
+Para usar um arquivo local em producao, preencha `FII_INDICADORES_PATH` explicitamente com uma exportacao validada pelo time, preferencialmente de base contratada ou interna que consolide dados oficiais de B3/CVM e indicadores calculados.
 
 ## Scheduler
 

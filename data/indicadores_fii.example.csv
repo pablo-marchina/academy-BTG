@@ -1,0 +1,6 @@
+ticker,segmento,dividend_yield,p_vp,patrimonio,liquidez_diaria,cotacao,fonte
+BTLG11,Logistica,9.84%,0.94,R$ 4.20 bi,R$ 8.50 mi,R$ 101.20,demo_formato
+KNCR11,Recebiveis,12.10%,1.01,R$ 7.00 bi,R$ 20.00 mi,R$ 103.00,demo_formato
+XPLG11,Logistica,10.80%,0.94,R$ 3.10 bi,R$ 12.20 mi,R$ 100.40,demo_formato
+HGLG11,Logistica,9.60%,1.07,R$ 5.20 bi,R$ 16.80 mi,R$ 158.40,demo_formato
+MXRF11,Hibrido,14.20%,1.03,R$ 2.60 bi,R$ 35.00 mi,R$ 10.35,demo_formato

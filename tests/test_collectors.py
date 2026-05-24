@@ -93,3 +93,65 @@ class TestIndicadoresFII:
         assert enriquecida.metadata["segmento_fii"] == "Logistica"
         assert enriquecida.metadata["dividend_yield"] == pytest.approx(0.0984)
         assert enriquecida.metadata["p_vp"] == pytest.approx(0.91)
+        assert enriquecida.metadata["fonte_indicadores_fii"] == "local"
+
+    def test_enriquecer_ofertas_fii_registra_fontes_por_campo(self):
+        from src.collectors.fii_indicadores import IndicadorFII, enriquecer_ofertas_fii
+        from src.models.raw import RawOffer
+
+        oferta = RawOffer(
+            id="oferta-1",
+            fonte="teste",
+            produto="fii",
+            codigo="BTLG11",
+            emissor="BTLG11",
+            metadata={"ticker": "BTLG11"},
+        )
+        indicadores = {
+            "BTLG11": IndicadorFII(
+                ticker="BTLG11",
+                dividend_yield=0.0984,
+                p_vp=0.94,
+                fonte="fundamentus:fii",
+                fontes={
+                    "dividend_yield": "fundamentus:fii",
+                    "p_vp": "fundamentus:fii",
+                },
+            )
+        }
+
+        enriquecida = enriquecer_ofertas_fii([oferta], indicadores)[0]
+
+        assert enriquecida.metadata["fonte_indicadores_fii"] == "fundamentus:fii"
+        assert enriquecida.metadata["fontes_indicadores_fii"]["dividend_yield"] == "fundamentus:fii"
+        assert enriquecida.metadata["fontes_indicadores_fii"]["p_vp"] == "fundamentus:fii"
+
+    def test_parse_b3_fiis_listados(self):
+        from src.collectors.fii_indicadores import parse_b3_fiis_listados
+
+        html = "BTLG11 XPTO texto KNCR11 outro ativo PETR4"
+
+        assert parse_b3_fiis_listados(html) == {"BTLG11", "KNCR11"}
+
+    def test_parse_fundamentus_fii(self):
+        from src.collectors.fii_indicadores import parse_fundamentus_fii
+
+        html = """
+        <h1>BTLG11</h1>
+        Segmento ? Logistica
+        Cotação ? R$ 101,20
+        Patrimônio Líquido ? R$ 4.200.000.000
+        Dividend Yield ? 9,84%
+        P/VP ? 0,94
+        """
+
+        indicador = parse_fundamentus_fii(html, "BTLG11")
+
+        assert indicador is not None
+        assert indicador.segmento_fii == "Logistica"
+        assert indicador.preco_tela == pytest.approx(101.2)
+        assert indicador.liquidez_diaria_mm is None
+        assert indicador.patrimonio_mm == pytest.approx(4200)
+        assert indicador.dividend_yield == pytest.approx(0.0984)
+        assert indicador.p_vp == pytest.approx(0.94)
+        assert indicador.fontes["dividend_yield"] == "fundamentus:fii"
