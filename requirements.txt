@@ -37,7 +37,7 @@ plotly>=5.22.0
 # Alertas e canais
 python-telegram-bot>=21.0
 slack-sdk>=3.30.0
-pywa>=4.0.0
+pywa>=3.9.0,<4
 
 # Documentos e exportacao
 fpdf2>=2.7.0
