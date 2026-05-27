@@ -35,6 +35,15 @@ export async function fetchOfferBriefing(id: string) {
   return res.json();
 }
 
+export async function fetchQuality(limite = 100) {
+  const url = new URL(`${API_BASE_URL}/qualidade/ofertas`);
+  url.searchParams.append('limite', limite.toString());
+
+  const res = await fetch(url.toString(), { headers });
+  if (!res.ok) throw new Error('Failed to fetch quality data');
+  return res.json();
+}
+
 export async function queryGraphRAG(query: string) {
   const res = await fetch(`${API_BASE_URL}/graphrag/query`, {
     method: 'POST',

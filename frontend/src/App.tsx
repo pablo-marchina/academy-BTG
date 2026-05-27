@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Activity, LayoutDashboard, PieChart, Terminal } from 'lucide-react';
+import { LayoutDashboard, PieChart, Terminal } from 'lucide-react';
 import MacroCards from './components/MacroCards';
 import Cockpit from './components/Cockpit';
 import ChatWidget from './components/ChatWidget';
+import AnalyticsPanel from './components/AnalyticsPanel';
 import './App.css';
 
 function App() {
@@ -10,21 +11,20 @@ function App() {
 
   return (
     <div className="app-container">
-      {/* Sidebar */}
       <aside className="sidebar glass-panel">
         <div className="sidebar-header">
           <Terminal className="logo-icon" />
           <h2>BTG Intel</h2>
         </div>
         <nav className="sidebar-nav">
-          <button 
+          <button
             className={`nav-item ${activeTab === 'cockpit' ? 'active' : ''}`}
             onClick={() => setActiveTab('cockpit')}
           >
             <LayoutDashboard size={20} />
             <span>Cockpit</span>
           </button>
-          <button 
+          <button
             className={`nav-item ${activeTab === 'analytics' ? 'active' : ''}`}
             onClick={() => setActiveTab('analytics')}
           >
@@ -38,7 +38,6 @@ function App() {
         </div>
       </aside>
 
-      {/* Main Content */}
       <main className="main-content">
         <header className="top-header">
           <h1>{activeTab === 'cockpit' ? 'Market Cockpit' : 'Analytics & Scoreboard'}</h1>
@@ -49,21 +48,14 @@ function App() {
 
         <div className="dashboard-grid">
           <MacroCards />
-          
+
           <div className="main-panel glass-panel">
             {activeTab === 'cockpit' && <Cockpit />}
-            {activeTab === 'analytics' && (
-              <div className="placeholder-content">
-                <Activity size={48} className="placeholder-icon" />
-                <h3>Analytics Dashboard</h3>
-                <p>Curva DI e distribuição de Scores em breve.</p>
-              </div>
-            )}
+            {activeTab === 'analytics' && <AnalyticsPanel />}
           </div>
         </div>
       </main>
 
-      {/* Floating Chat Widget */}
       <ChatWidget />
     </div>
   );

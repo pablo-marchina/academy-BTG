@@ -3,8 +3,14 @@ import { TrendingUp, TrendingDown, DollarSign } from 'lucide-react';
 import { fetchMacro } from '../api';
 import './components.css';
 
+type MacroData = {
+  selic_atual?: number | null;
+  ipca_12m?: number | null;
+  regime_mercado?: string | null;
+};
+
 export default function MacroCards() {
-  const [macro, setMacro] = useState<any>(null);
+  const [macro, setMacro] = useState<MacroData | null>(null);
 
   useEffect(() => {
     fetchMacro().then(setMacro).catch(console.error);

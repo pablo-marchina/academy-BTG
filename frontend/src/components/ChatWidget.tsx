@@ -31,7 +31,7 @@ export default function ChatWidget() {
       // Usando queryGraphRAG temporariamente, mas num app completo conectaria ao LangGraph via stream
       const res = await queryGraphRAG(userMsg);
       setMessages(prev => [...prev, { role: 'agent', content: res.resposta || 'Não encontrei resposta.' }]);
-    } catch (e) {
+    } catch {
       setMessages(prev => [...prev, { role: 'agent', content: 'Erro ao conectar com o Agente.' }]);
     } finally {
       setLoading(false);
