@@ -31,8 +31,6 @@ python-dotenv>=1.0.0
 # API e dashboard
 fastapi>=0.110.0
 uvicorn>=0.29.0
-streamlit>=1.35.0
-plotly>=5.22.0
 
 # Alertas e canais
 python-telegram-bot>=21.0

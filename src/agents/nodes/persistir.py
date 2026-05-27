@@ -5,6 +5,7 @@ import logging
 import uuid
 from datetime import date, datetime
 
+from ...analytics.consolidacao import FIELD_ALIASES, mesclar_metadata, registrar_candidatos_dict
 from ...analytics.ciclo import inferir_status_ciclo
 from ...analytics.derivados import derivar_oferta_db
 from ...collectors.fii_indicadores import coletar_indicadores_fii_fontes_oficiais
@@ -168,6 +169,18 @@ def _preencher_campos_reais(oferta: Oferta, o_dict: dict, meta: dict) -> None:
         ):
             setattr(oferta, campo, valor)
 
+    for origem in (o_dict, meta, meta.get("dados_extras", {}) if isinstance(meta.get("dados_extras"), dict) else {}):
+        if not isinstance(origem, dict):
+            continue
+        for chave, valor in origem.items():
+            campo = FIELD_ALIASES.get(chave, chave)
+            if campo == "metadata" or valor in (None, "", [], {}):
+                continue
+            if hasattr(oferta, campo):
+                atual = getattr(oferta, campo, None)
+                if atual in (None, "", [], {}) or _valor_generico(atual) or _nova_fonte_mais_forte(oferta.metadata_json, meta, campo):
+                    setattr(oferta, campo, valor)
+
 
 def _valor_generico(valor) -> bool:
     return str(valor or "").strip().lower() in {"fiduciario", "fiduciário", "de recursos", "administrador", "gestor"}
@@ -194,6 +207,7 @@ def node_persistir(state: PipelineState) -> PipelineState:
         for o_dict in state["ofertas"]:
             cod = o_dict.get("codigo") or o_dict.get("id", "")
             meta = _meta_json(o_dict.get("metadata"))
+            meta = registrar_candidatos_dict(meta, o_dict, o_dict.get("fonte", "oferta_materializada"), "persistencia")
 
             # Deduplicacao
             existente = None
@@ -219,9 +233,7 @@ def node_persistir(state: PipelineState) -> PipelineState:
                 if not existente.metadata_json:
                     existente.metadata_json = new_meta
                 elif isinstance(existente.metadata_json, dict) and isinstance(new_meta, dict):
-                    merged = existente.metadata_json.copy()
-                    merged.update(new_meta)
-                    existente.metadata_json = merged
+                    existente.metadata_json = mesclar_metadata(existente.metadata_json, new_meta)
 
                 session.add(existente)
             else:
@@ -258,6 +270,7 @@ def node_persistir(state: PipelineState) -> PipelineState:
                     liquidez_diaria_mm=_first(o_dict, meta, "liquidez_diaria_mm", "liquidez_mm"),
                     desconto_premio_tela_pct=_first(o_dict, meta, "desconto_premio_tela_pct"),
                 )
+                _preencher_campos_reais(o, o_dict, meta)
                 session.add(o)
         session.commit()
         logger.info(f"[Persistir] {len(state['ofertas'])} ofertas persistidas")
@@ -345,6 +358,19 @@ def node_persistir(state: PipelineState) -> PipelineState:
                             "sucesso": extracao.get("sucesso"),
                         },
                     ))
+                    if oferta_id:
+                        oferta = session.query(Oferta).filter(
+                            (Oferta.codigo == oferta_id) | (Oferta.id == oferta_id)
+                        ).first()
+                        if oferta:
+                            meta_oferta = dict(oferta.metadata_json or {})
+                            meta_oferta = registrar_candidatos_dict(
+                                meta_oferta,
+                                {campo: valor},
+                                doc.get("fonte") or extracao.get("documento_tipo") or "extracao_pdf",
+                                "extraido_pdf",
+                            )
+                            oferta.metadata_json = meta_oferta
             session.commit()
             logger.info(f"[Persistir] {len(extracoes)} extracoes persistidas")
             reconciliadas = reconciliar_extracoes(session)

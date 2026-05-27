@@ -1,5 +1,6 @@
 # Python
 __pycache__/
+*.pyc
 *.py[cod]
 *.egg-info/
 .coverage
@@ -9,6 +10,8 @@ __pycache__/
 .venv/
 venv/
 env/
+dist/
+build/
 
 # IDE
 .vscode/
@@ -18,18 +21,28 @@ env/
 .env
 data/pdfs/
 data/qdrant/
+data/raw/
+data/processed/
 data/*.db
 data/*.db-shm
 data/*.db-wal
 data/*.json
 data/modelos/*.joblib
+*.db
+*.sqlite3
+*.parquet
 logs/
 context/
 *.log
+*.tmp
+*.bak
 .ruff_cache/
 coverage.xml
+coverage/
+htmlcov/
 artifacts/
 .streamlit/
+notebooks/.ipynb_checkpoints/
 frontend/node_modules/
 frontend/dist/
 frontend/dist-ssr/

@@ -54,6 +54,46 @@ class OfertaResponse(BaseModel):
     insumos_derivados: Optional[Any] = None
     conflitos: Optional[Any] = None
     percentual_campos_derivados: Optional[float] = None
+    cnpj: Optional[str] = None
+    cnpj_emissor: Optional[str] = None
+    cnpj_fundo: Optional[str] = None
+    razao_social_cnpj: Optional[str] = None
+    nome_fantasia: Optional[str] = None
+    data_emissao: Optional[str] = None
+    data_registro: Optional[str] = None
+    tipo_oferta: Optional[str] = None
+    garantias: Optional[str] = None
+    quantidade_total: Optional[str] = None
+    municipio: Optional[str] = None
+    uf: Optional[str] = None
+    natureza_juridica: Optional[str] = None
+    cnae_fiscal_descricao: Optional[str] = None
+    situacao_cadastral: Optional[str] = None
+    data_inicio_atividade: Optional[str] = None
+    endereco: Optional[str] = None
+    regime_distribuicao: Optional[str] = None
+    mercado_negociacao: Optional[str] = None
+    prazo_reserva_dias: Optional[int] = None
+    destinacao_recursos: Optional[str] = None
+    id_requerimento: Optional[str] = None
+    porte: Optional[str] = None
+    capital_social: Optional[float] = None
+    data_situacao_cadastral: Optional[str] = None
+    cep: Optional[str] = None
+    especie: Optional[str] = None
+    forma: Optional[str] = None
+    prazo_dias: Optional[str] = None
+    complementos: Optional[Any] = None
+    campo_fontes: Optional[Any] = None
+    lacuna_motivos: Optional[Any] = None
+    fontes_indicadores_fii: Optional[Any] = None
+    fontes_usadas: Optional[Any] = None
+    metricas_derivados: Optional[Any] = None
+    metricas_documentos: Optional[Any] = None
+    campo_candidatos: Optional[Any] = None
+    dados_extras: Optional[Any] = None
+    campos_preenchidos: Optional[Any] = None
+    metadata_json: Optional[Any] = None
 
 
 class Oferta360Response(OfertaResponse):
@@ -89,13 +129,13 @@ class StatsResponse(BaseModel):
 
 
 class PipelineRunResponse(BaseModel):
-    id: int
-    data_inicio: Optional[str]
-    duracao_segundos: Optional[float]
-    n_ofertas: Optional[int]
-    n_erros: Optional[int]
-    status: Optional[str]
-    criado_em: Optional[str]
+    id: Optional[int] = None
+    data_inicio: Optional[str] = None
+    duracao_segundos: Optional[float] = None
+    n_ofertas: Optional[int] = None
+    n_erros: Optional[int] = None
+    status: Optional[str] = None
+    criado_em: Optional[str] = None
 
 
 class HealthResponse(BaseModel):

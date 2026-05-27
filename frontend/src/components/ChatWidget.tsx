@@ -1,23 +1,19 @@
-import { useState, useRef, useEffect } from 'react';
-import { MessageSquare, X, Send, Bot } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Bot, MessageSquare, Send, X } from 'lucide-react';
 import { queryGraphRAG } from '../api';
 import './components.css';
 
 export default function ChatWidget() {
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<{role: 'user'|'agent', content: string}[]>([
-    { role: 'agent', content: 'Olá! Sou o assistente BTG Intel. Posso ajudar com análises do mercado secundário, ofertas ou relacionamentos via GraphRAG.' }
+  const [messages, setMessages] = useState<{ role: 'user' | 'agent'; content: string }[]>([
+    { role: 'agent', content: 'Olá! Sou o assistente BTG Intel. Posso ajudar com análises do mercado secundário, ofertas ou relacionamentos via GraphRAG.' },
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   useEffect(() => {
-    scrollToBottom();
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isOpen]);
 
   const handleSend = async () => {
@@ -28,11 +24,10 @@ export default function ChatWidget() {
     setLoading(true);
 
     try {
-      // Usando queryGraphRAG temporariamente, mas num app completo conectaria ao LangGraph via stream
       const res = await queryGraphRAG(userMsg);
       setMessages(prev => [...prev, { role: 'agent', content: res.resposta || 'Não encontrei resposta.' }]);
     } catch {
-      setMessages(prev => [...prev, { role: 'agent', content: 'Erro ao conectar com o Agente.' }]);
+      setMessages(prev => [...prev, { role: 'agent', content: 'Erro ao conectar com o agente.' }]);
     } finally {
       setLoading(false);
     }
@@ -57,7 +52,7 @@ export default function ChatWidget() {
               <X size={20} />
             </button>
           </div>
-          
+
           <div className="chat-messages">
             {messages.map((m, i) => (
               <div key={i} className={`chat-bubble ${m.role}`}>
@@ -66,18 +61,18 @@ export default function ChatWidget() {
             ))}
             {loading && (
               <div className="chat-bubble agent loading">
-                <div className="typing-dot"></div>
-                <div className="typing-dot"></div>
-                <div className="typing-dot"></div>
+                <div className="typing-dot" />
+                <div className="typing-dot" />
+                <div className="typing-dot" />
               </div>
             )}
             <div ref={messagesEndRef} />
           </div>
 
           <div className="chat-input-area">
-            <input 
-              type="text" 
-              placeholder="Pergunte sobre ofertas..." 
+            <input
+              type="text"
+              placeholder="Pergunte sobre ofertas..."
               value={input}
               onChange={e => setInput(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && handleSend()}

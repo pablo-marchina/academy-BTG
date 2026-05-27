@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, Column, Date, DateTime, Float, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 
 
 def _utcnow():
@@ -16,7 +16,7 @@ class Oferta(Base):
     __tablename__ = "ofertas"
 
     id = Column(String, primary_key=True)
-    codigo = Column(String, index=True)
+    codigo = Column(String, unique=True, index=True)
     fonte = Column(String, index=True)
     produto = Column(String, index=True)
     emissor = Column(String, index=True)
@@ -205,3 +205,66 @@ class PipelineRun(Base):
     baixou_pdfs = Column(Boolean, default=False)
     status = Column(String, default="concluido")
     criado_em = Column(DateTime, default=_utcnow)
+
+
+class ProspectoPDF(Base):
+    __tablename__ = "prospecto_pdf"
+    id = Column(Integer, primary_key=True)
+    numero_requerimento = Column(String, index=True)
+    url_origem = Column(String)
+    sha256 = Column(String, unique=True, nullable=False)
+    path_local = Column(String)
+    tamanho_bytes = Column(Integer)
+    codigo_oferta = Column(String, ForeignKey("ofertas.codigo"), index=True)
+    criado_em = Column(DateTime, default=_utcnow)
+
+
+class ProspectoExtracao(Base):
+    __tablename__ = "prospecto_extracao"
+    id = Column(Integer, primary_key=True)
+    pdf_id = Column(Integer, ForeignKey("prospecto_pdf.id"), nullable=False)
+    llm_model = Column(String, nullable=False)
+    status = Column(String, nullable=False)
+    termos_json = Column(JSON)
+    validacao_falhas_json = Column(JSON)
+    criado_em = Column(DateTime, default=_utcnow)
+    __table_args__ = (UniqueConstraint("pdf_id", "llm_model"),)
+
+
+class FundamentusFII(Base):
+    __tablename__ = "fundamentus_fii"
+
+    ticker = Column(String, primary_key=True)
+    segmento = Column(String, nullable=True)
+    cotacao = Column(Float, nullable=True)
+    dividend_yield = Column(Float, nullable=True)
+    p_vp = Column(Float, nullable=True)
+    vacancia_fisica = Column(Float, nullable=True)
+    vacancia_financeira = Column(Float, nullable=True)
+    liquidez_diaria = Column(Float, nullable=True)
+    patrimonio_liq_mm = Column(Float, nullable=True)
+    numero_cotistas = Column(Integer, nullable=True)
+    coletado_em = Column(DateTime, default=_utcnow)
+
+
+class AlertaCompetitivo(Base):
+    __tablename__ = "alertas_competitivos"
+    id = Column(String, primary_key=True)
+    tipo = Column(String, nullable=False)
+    criticidade = Column(String, nullable=False)
+    mensagem = Column(String, nullable=False)
+    oferta_id = Column(String, ForeignKey("ofertas.id"), nullable=True)
+    oferta_codigo = Column(String, nullable=True)
+    oferta_emissor = Column(String, nullable=True)
+    valor = Column(Float, nullable=True)
+    threshold = Column(Float, nullable=True)
+    detalhes = Column(JSON, nullable=True)
+    timestamp = Column(DateTime, default=_utcnow)
+    lido = Column(Boolean, default=False)
+    descartado = Column(Boolean, default=False)
+
+
+class ControleAlerta(Base):
+    __tablename__ = "controle_alertas"
+    chave = Column(String, primary_key=True)
+    ultimo_alerta = Column(DateTime, default=_utcnow)

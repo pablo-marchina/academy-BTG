@@ -1,140 +1,82 @@
-# BTG Intelligence — API Reference
+# API - BTG Intelligence
 
-**Base URL:** `http://localhost:8000`
-**Auth:** Bearer token via `Authorization: Bearer <api_key>` header
+Base local: `http://127.0.0.1:8000`
 
-## Health
+Para a entrega local, use `API_AUTH_DISABLED=true`. O frontend React nao envia `Authorization`.
+
+## Saude
 
 ```bash
-curl http://localhost:8000/health
-# {"status":"ok","version":"0.6.0","database":"healthy"}
+curl http://127.0.0.1:8000/health
 ```
 
 ## Ofertas
 
 ```bash
-# Listar ofertas
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/ofertas?produto=debenture&score_min=50&limite=10"
-
-# Detalhe de oferta
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/ofertas/BRENEVDBSOR8"
+curl "http://127.0.0.1:8000/ofertas?produto=debenture&score_min=50&limite=10"
+curl "http://127.0.0.1:8000/ofertas/BRENEVDBSOR8/360"
+curl "http://127.0.0.1:8000/ofertas/BRENEVDBSOR8/evidencias"
+curl "http://127.0.0.1:8000/ofertas/BRENEVDBSOR8/briefing"
 ```
 
 ## Macro
 
 ```bash
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/macro"
-# {"selic_atual":14.75,"ipca_12m":4.56,"regime_mercado":"aperto"}
-```
-
-## Matching
-
-```bash
-# Perfis: conservador, moderado, arrojado, digital, exclusiva, especializada, personalizada
-curl -X POST -H "Authorization: Bearer $KEY" "http://localhost:8000/match?perfil=conservador&limite=5"
-```
-
-## ML
-
-```bash
-# Treinar modelos
-curl -X POST -H "Authorization: Bearer $KEY" "http://localhost:8000/ml/treinar"
-
-# Prever score para oferta
-curl -X POST -H "Authorization: Bearer $KEY" "http://localhost:8000/ml/prever/BRENEVDBSOR8"
-
-# Explicar predição
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/ml/explicar/BRENEVDBSOR8"
-
-# Drift monitoring
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/ml/drift"
-
-# Atualizar baseline
-curl -X POST -H "Authorization: Bearer $KEY" "http://localhost:8000/ml/drift/refresh"
-```
-
-## GraphRAG
-
-```bash
-curl -X POST -H "Authorization: Bearer $KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"query":"quais ofertas o BTG coordenou?"}' \
-  "http://localhost:8000/graphrag/query"
-```
-
-## Evidencias
-
-```bash
-# Evidencias documentais extraidas por campo
-curl -H "Authorization: Bearer $KEY" \
-  "http://localhost:8000/ofertas/BRENEVDBSOR8/evidencias"
-
-# A visao 360 tambem inclui documentos, score e evidencias
-curl -H "Authorization: Bearer $KEY" \
-  "http://localhost:8000/ofertas/BRENEVDBSOR8/360"
-
-# Briefing executivo em Markdown + JSON estruturado
-curl -H "Authorization: Bearer $KEY" \
-  "http://localhost:8000/ofertas/BRENEVDBSOR8/briefing"
+curl "http://127.0.0.1:8000/macro"
+curl "http://127.0.0.1:8000/macro/calendar"
 ```
 
 ## Qualidade
 
 ```bash
-# Completude, lacunas e volume de evidencias por oferta
-curl -H "Authorization: Bearer $KEY" \
-  "http://localhost:8000/qualidade/ofertas?produto=fii&limite=50"
+curl "http://127.0.0.1:8000/qualidade/ofertas?produto=fii&limite=50"
+curl -X POST "http://127.0.0.1:8000/complementos/gerar"
 ```
 
-## Competitivo
+## Matching e comparacao
 
 ```bash
-# Coverage map (matriz distribuidor x produto)
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/competitivo/coverage"
-
-# Gap analysis (ofertas faltantes por distribuidor)
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/competitivo/gaps"
-
-# Market share
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/competitivo/share"
-
-# Pricing heatmap
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/competitivo/pricing"
+curl -X POST "http://127.0.0.1:8000/match?perfil=conservador&limite=5"
+curl "http://127.0.0.1:8000/competitivo/coverage"
+curl "http://127.0.0.1:8000/competitivo/gaps"
+curl "http://127.0.0.1:8000/competitivo/share"
+curl "http://127.0.0.1:8000/competitivo/pricing"
 ```
 
-## WhatsApp Webhook
+## ML e explicabilidade
 
 ```bash
-# GET: verificação do webhook
-curl "http://localhost:8000/webhook/whatsapp?hub.mode=subscribe&hub.verify_token=SEU_TOKEN&hub.challenge=123"
+curl -X POST "http://127.0.0.1:8000/ml/treinar"
+curl -X POST "http://127.0.0.1:8000/ml/prever/BRENEVDBSOR8"
+curl "http://127.0.0.1:8000/ml/explicar/BRENEVDBSOR8"
+curl "http://127.0.0.1:8000/ml/drift"
+curl -X POST "http://127.0.0.1:8000/ml/drift/refresh"
+curl "http://127.0.0.1:8000/ml/anomalias"
+curl "http://127.0.0.1:8000/offer/BRENEVDBSOR8/xai"
+curl "http://127.0.0.1:8000/offer/BRENEVDBSOR8/anomalias"
+```
 
-# POST: receber mensagem
-curl -X POST -H "Content-Type: application/json" \
-  -d '{"entry":[{"changes":[{"value":{"messages":[{"type":"text","text":{"body":"Debênture Eneva CDI+2,15%"}}]}}]}]}' \
-  "http://localhost:8000/webhook/whatsapp"
+## GraphRAG
+
+```bash
+curl -X POST "http://127.0.0.1:8000/graphrag/query" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"quais ofertas o BTG coordenou?"}'
 ```
 
 ## Pipeline
 
 ```bash
-# Executar pipeline real
-curl -X POST -H "Authorization: Bearer $KEY" \
-  "http://localhost:8000/pipeline/run?force=true"
-
-# Histórico de execuções
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/pipeline/historico?limite=5"
+curl -X POST "http://127.0.0.1:8000/pipeline/run?force=true"
+curl "http://127.0.0.1:8000/pipeline/historico?limite=5"
 ```
 
-## Anomalias
+## Metricas
 
 ```bash
-# Listar anomalias detectadas
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/ml/anomalias"
+curl "http://127.0.0.1:8000/metrics"
 ```
 
-## Métricas
+## Observacao de seguranca
 
-```bash
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/metrics"
-# Retorna métricas Prometheus
-```
+O backend ainda suporta Bearer token para ambientes protegidos. Essa camada fica fora do fluxo do frontend de entrega e pode ser reativada removendo `API_AUTH_DISABLED=true`.

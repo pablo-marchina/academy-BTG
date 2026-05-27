@@ -26,8 +26,6 @@ dependencies = [
     "pydantic-settings>=2.3.0",
     "python-dotenv>=1.0.0",
     "python-telegram-bot>=21.0",
-    "streamlit>=1.35.0",
-    "plotly>=5.22.0",
     "fpdf2>=2.7.0",
     "PyMuPDF>=1.24.0",
     "pdfplumber>=0.11.0",
@@ -46,8 +44,10 @@ btg-collect = "main:cli_entry"
 btg-api = "uvicorn src.api.app:app"
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
 asyncio_mode = "auto"
-cache_dir = ".pytest_tmp/.pytest_cache"
+cache_dir = "C:/tmp/academy-BTG-pytest/.pytest_cache"
 filterwarnings = [
     "ignore::DeprecationWarning:asyncio:",
     "ignore::DeprecationWarning:pytest_asyncio:",
@@ -61,14 +61,7 @@ markers = [
 
 [tool.coverage.run]
 source = ["src"]
-omit = [
-    "src/db/alembic/*", "tests/*",
-    "src/notifiers/whisper_streaming.py",
-    "src/notifiers/profile_alerts.py",
-    "src/collectors/ri_empresas.py",
-    "src/collectors/securitizadoras.py",
-    "src/collectors/whatsapp_collector.py",
-]
+omit = ["tests/*"]
 
 [tool.coverage.report]
 fail_under = 48
@@ -85,5 +78,4 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I"]
-ignore = ["E501", "F403", "F401", "E741"]
+select = ["E", "F", "I", "N", "W", "UP"]

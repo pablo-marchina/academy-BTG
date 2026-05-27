@@ -6,6 +6,7 @@ def test_source_catalog_prioriza_documento_oficial_sobre_plataforma():
 
     assert source_rank("cvm_sre_documento") < source_rank("cvm_resolucao160")
     assert source_rank("cvm_resolucao160") < source_rank("btg_jina")
+    assert source_category("xp_api") == "plataforma_publica"
     assert source_category("securitizadora_true") == "emissor_publico"
 
 
@@ -53,3 +54,22 @@ def test_relatorio_expansao_conta_campos_por_fonte():
     assert relatorio["ofertas_por_fonte"]["cvm_sre"] == 1
     assert relatorio["ofertas_por_categoria"]["emissor_publico"] == 1
     assert relatorio["campos_preenchidos_por_fonte"]["securitizadora_true"]["taxa_raw"] == 1
+
+
+def test_jina_scraper_descarta_conteudo_educacional_e_preserva_oferta():
+    from src.collectors.jina_scraper import JinaScraper
+
+    texto = "\n".join(
+        [
+            "CDB (Certificado de Deposito Bancario) e um tipo de investimento emitido por bancos.",
+            "Depende do perfil do investidor. LCIs sao isentas de imposto de renda.",
+            "Oferta publica de FII ABCD11 com preco de emissao R$ 100,00 e periodo de reserva aberto.",
+            "Debenture Empresa X IPCA + 7,50% a.a. vencimento 2032.",
+        ]
+    )
+
+    ofertas = JinaScraper()._parse_markdown(texto, "XP Investimentos", "xp")
+
+    assert len(ofertas) == 2
+    assert {oferta.produto for oferta in ofertas} == {"fii", "debenture"}
+    assert all(oferta.metadata["materializacao"] == "jina_reader_linha_filtrada" for oferta in ofertas)

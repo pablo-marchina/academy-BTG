@@ -28,6 +28,7 @@ class TestAPI:
         assert "/ofertas/{codigo}/evidencias" in routes
         assert "/ofertas/{codigo}/briefing" in routes
         assert "/qualidade/ofertas" in routes
+        assert "/complementos/gerar" in routes
 
     def test_root_endpoint(self):
         from fastapi.testclient import TestClient
@@ -107,6 +108,79 @@ class TestAPI:
         client = TestClient(app)
         r = client.get("/stats")
         assert r.status_code == 401
+
+    def test_auth_desabilitada_em_desenvolvimento(self, monkeypatch):
+        from fastapi.testclient import TestClient
+
+        from src.api.app import app
+        monkeypatch.setenv("ENV", "development")
+        monkeypatch.setenv("API_AUTH_DISABLED", "true")
+        client = TestClient(app)
+        r = client.get("/stats")
+        assert r.status_code == 200
+
+    def test_cors_localhost_vite(self):
+        from fastapi.testclient import TestClient
+
+        from src.api.app import app
+        client = TestClient(app)
+        r = client.options(
+            "/stats",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert r.status_code == 200
+        assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+    def test_complementos_gerar_endpoint(self):
+        from fastapi.testclient import TestClient
+
+        from src.api.app import app
+        client = TestClient(app)
+        with patch("src.analytics.complementos.gerar_complementos_universais") as gerar:
+            r = client.post("/complementos/gerar", headers=API_KEY_HEADER)
+        assert r.status_code == 200
+        assert r.json()["status"] == "ok"
+        gerar.assert_called_once()
+
+    def test_complementos_gerar_endpoint_filtra_codigo(self):
+        from fastapi.testclient import TestClient
+
+        from src.api.app import app
+        from src.db.engine import SessionLocal
+        from src.db.models import Oferta
+
+        codigo_alvo = "API-COMP-FILTRO-1"
+        codigo_outro = "API-COMP-FILTRO-2"
+        session = SessionLocal()
+        try:
+            session.query(Oferta).filter(Oferta.codigo.in_([codigo_alvo, codigo_outro])).delete(synchronize_session=False)
+            session.add_all(
+                [
+                    Oferta(id=codigo_alvo, codigo=codigo_alvo, fonte="cvm_sre", produto="debenture", emissor="Empresa A"),
+                    Oferta(id=codigo_outro, codigo=codigo_outro, fonte="cvm_sre", produto="cri", emissor="Empresa B"),
+                ]
+            )
+            session.commit()
+        finally:
+            session.close()
+
+        client = TestClient(app)
+        codigos_processados = []
+
+        def capturar(ofertas, _macro):
+            codigos_processados.extend(oferta.codigo for oferta in ofertas)
+            return len(ofertas)
+
+        with patch("src.analytics.complementos.gerar_complementos_universais", side_effect=capturar) as gerar:
+            r = client.post(f"/complementos/gerar?codigo={codigo_alvo}", headers=API_KEY_HEADER)
+
+        assert r.status_code == 200
+        assert r.json()["ofertas_processadas"] == 1
+        gerar.assert_called_once()
+        assert codigos_processados == [codigo_alvo]
 
     def test_graphrag_query_aceita_json_documentado(self):
         from fastapi.testclient import TestClient

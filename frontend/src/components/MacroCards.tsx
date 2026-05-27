@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { TrendingUp, TrendingDown, DollarSign } from 'lucide-react';
+import { DollarSign, TrendingDown, TrendingUp } from 'lucide-react';
 import { fetchMacro } from '../api';
 import './components.css';
 
@@ -28,7 +28,7 @@ export default function MacroCards() {
         <div className="card-value">{macro.selic_atual ? `${macro.selic_atual.toFixed(2)}%` : '-'}</div>
         <div className="card-subtext">Taxa Básica de Juros</div>
       </div>
-      
+
       <div className="macro-card glass-card">
         <div className="card-header">
           <span>IPCA 12M</span>

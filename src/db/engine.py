@@ -44,7 +44,7 @@ def get_session():
 
 
 def init_db():
-    from .models import Documento, ExtracaoCampo, MacroDiaria, Oferta, ScoreLog
+    from .models import Documento, ExtracaoCampo, MacroDiaria, Oferta, ProspectoExtracao, ProspectoPDF, ScoreLog
     Base.metadata.create_all(bind=engine)
     _migrar_colunas(engine)
 

@@ -1,107 +1,69 @@
-# BTG Intelligence — Arquitetura
+# Arquitetura
 
-## Visão Geral
+## Visao geral
 
-Sistema multi-agente para coleta, análise e comparação de ofertas primárias de
-renda fixa brasileiras. Orquestrado por LangGraph, com agentes especializados
-para coleta, análise, matching e geração de relatórios.
+O BTG Intelligence e dividido em quatro camadas:
+
+1. Frontend React para exploracao das ofertas.
+2. API FastAPI para consulta, operacoes e integracao com analytics.
+3. Pipeline LangGraph para coleta, extracao, persistencia, score e GraphRAG.
+4. Armazenamento local com SQLite, arquivos de apoio e Qdrant opcional.
 
 ```mermaid
 flowchart TD
-    subgraph Coleta
-        ANBIMA[ANBIMA API]
-        CVM[CVM Dados Abertos]
-        BCB[BCB SGS + Focus]
-        PLAT[Plataformas Web]
-        SEC[Securitizadoras]
-        RI[Sites RI]
-        WA[WhatsApp Webhook]
-    end
+    UI["React + Vite"] --> API["FastAPI"]
+    API --> DB[("SQLite")]
+    API --> AG["GraphRAG / ReAct Agent"]
+    API --> AN["Analytics"]
 
     subgraph Pipeline
-        COL[Agente Coletor]
-        EXT[Agente Extrator]
-        PER[Persistir]
-        ANA[Agente Analista]
-        SCORE[Persistir Scores]
-        GRAPH[GraphRAG Index]
+        COL["Coletar"]
+        EXT["Extrair documentos"]
+        PER["Persistir"]
+        SCORE["Analisar e pontuar"]
+        GRAPH["Indexar GraphRAG"]
+        ALERT["Alertar"]
     end
 
-    subgraph Analytics
-        NORM[Normalização]
-        SCORE_CALC[Score 7 dimensões]
-        CLUSTER[Clustering DBSCAN]
-        MATCH[Perfil Investidor]
-        ML[Ridge / XGBoost]
-        DRIFT[Drift Monitor]
-        CI[Competitive Intel]
+    subgraph Fontes
+        CVM["CVM"]
+        BCB["BCB"]
+        ANBIMA["ANBIMA"]
+        TES["Tesouro"]
+        BRAPI["BRAPI"]
+        RSS["RSS / noticias"]
     end
 
-    subgraph Storage
-        SQLITE[(SQLite)]
-        QDRANT[(Qdrant Vector)]
-        GRAFO[GraphRAG Memória]
-    end
-
-    subgraph Interface
-        API[FastAPI]
-        DASH[Streamlit]
-        AGENT[ReAct Agent]
-        ALERT[Telegram/Slack/WhatsApp]
-    end
-
-    ANBIMA --> COL
     CVM --> COL
     BCB --> COL
-    PLAT --> COL
-    SEC --> COL
-    RI --> COL
-    WA --> COL
-
-    COL --> EXT
-    EXT --> PER
-    PER --> SQLITE
-    PER --> ANA
-    ANA --> NORM
-    ANA --> SCORE_CALC
-    ANA --> CLUSTER
-    ANA --> SCORE
-    SCORE --> SQLITE
-    SCORE --> GRAPH
-    GRAPH --> QDRANT
-    GRAPH --> GRAFO
-
-    SQLITE --> API
-    SQLITE --> DASH
-    SQLITE --> MATCH
-    SQLITE --> ML
-    SQLITE --> DRIFT
-    SQLITE --> CI
-
-    GRAFO --> AGENT
-    QDRANT --> AGENT
-    API --> DASH
-    AGENT --> DASH
+    ANBIMA --> COL
+    TES --> COL
+    BRAPI --> COL
+    RSS --> COL
+    COL --> EXT --> PER --> SCORE --> GRAPH --> ALERT
+    PER --> DB
+    SCORE --> DB
+    GRAPH --> AG
 ```
 
-## Stack Tecnológica
+## Frontend
 
-| Componente | Tecnologia | Versão |
-|-----------|------------|--------|
-| Orquestrador | LangGraph | 1.2+ |
-| LLM | Groq Llama 4 Scout | via API |
-| Embeddings | BERTimbau large (`neuralmind/bert-large-portuguese-cased`) | 1024d |
-| Vector Store | Qdrant | 1.17+ |
-| ORM | SQLAlchemy 2.0 | Async |
-| API | FastAPI | 0.136+ |
-| Dashboard | Streamlit | 1.35+ |
-| Validação | Pydantic | 2.11+ |
-| ML | scikit-learn / XGBoost | — |
+O frontend e uma SPA React com rotas para Dashboard, Screener RF, Macro, Comparar e Raio-X. Ele nao possui login e nao envia headers de autenticacao.
 
-## Decisões de Arquitetura
+## Backend
 
-1. **LangGraph em vez de CrewAI**: Pipeline determinístico e testável
-2. **Qdrant em vez de ChromaDB**: Performance em disco, disk mode
-3. **SQLite em vez de PostgreSQL**: Simplicidade para o escopo do projeto
-4. **Groq em vez de OpenAI**: Custo 3-4x menor, velocidade superior
-5. **BERTimbau large para embeddings**: modelo em portugues alinhado a colecoes Qdrant de 1024 dimensoes
+FastAPI centraliza os endpoints de ofertas, macro, qualidade, pipeline, ML, competitivo e GraphRAG. Em desenvolvimento/entrega local a API deve rodar com `API_AUTH_DISABLED=true`; em ambientes protegidos o backend ainda pode validar Bearer token.
+
+## Dados
+
+- SQLite: persistencia principal local.
+- Qdrant: busca vetorial/GraphRAG quando configurado.
+- `data/`: diretorio de execucao local, ignorado para bases, caches e arquivos gerados.
+
+## Decisoes
+
+- React substitui a interface Streamlit na entrega.
+- SQLite simplifica a execucao local.
+- LangGraph mantem o pipeline deterministico e testavel.
+- Fontes publicas reduzem dependencia de credenciais.
+- Materiais de referencia externos foram removidos da entrega versionavel para manter o repositorio enxuto.

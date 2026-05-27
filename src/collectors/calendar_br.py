@@ -37,3 +37,7 @@ def proximo_dia_util(d: date) -> date:
     while not eh_dia_util(d):
         d = d + timedelta(days=1)
     return d
+
+
+def is_business_day(d: date | None = None) -> bool:
+    return eh_dia_util(d or date.today())

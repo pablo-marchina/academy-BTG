@@ -7,7 +7,7 @@ from pathlib import Path
 from pytest import fixture
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
-_PYTEST_TMP = _PROJECT_ROOT / ".pytest_tmp"
+_PYTEST_TMP = Path("C:/tmp/academy-BTG-pytest")
 _PYTEST_TMP.mkdir(parents=True, exist_ok=True)
 
 # Keep tests away from local delivery/demo artifacts and from Windows temp

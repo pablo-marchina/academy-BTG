@@ -1,66 +1,47 @@
-# BTG Intelligence — Assistente de Mercado
+# Agente e GraphRAG
 
-## O Agente ReAct
+## Visao geral
 
-O assistente usa LangGraph ReAct agent com Groq Llama 3.3 70B e 8
-ferramentas especializadas:
-
-| Ferramenta | Função | Quando usar |
-|-----------|--------|-------------|
-| `resumo_mercado_cvm` | Dados agregados CVM | "resumo do mercado" |
-| `buscar_ofertas_cvm` | Filtrar ofertas CVM | "ofertas da XP em 2025" |
-| `graph_query` | Grafo de relacionamentos | "quem coordena a Petrobras?" |
-| `semantic_search` | Busca por similaridade | "encontre ofertas como..." |
-| `market_overview` | Resumo via GraphRAG | "panorama do mercado" |
-| `similar_offerings` | Contexto geral | "me fale sobre o mercado" |
-| `carteira_recomendada_xp` | Carteira XP maio/2026 | "o que a XP recomenda?" |
-| `investimentos_meelion` | Comparador Meelion | "investimentos disponíveis" |
+O assistente usa LangGraph/ReAct com ferramentas para consultar ofertas, grafo de relacionamentos, similaridade semantica, contexto de mercado e fontes complementares.
 
 ## Como usar
 
-### Via Dashboard (Streamlit)
+### Frontend
 
-Acesse a aba **💬 Chat** no dashboard e digite sua pergunta em
-português.
+Acesse a aba Chat no dashboard React e envie perguntas em portugues.
 
-### Via CLI
+### CLI
 
 ```bash
 python main.py --chat
 ```
 
-### Via API
+### API local
 
 ```bash
-curl -X POST -H "Authorization: Bearer $KEY" \
+curl -X POST "http://127.0.0.1:8000/graphrag/query" \
   -H "Content-Type: application/json" \
-  -d '{"query":"quais ofertas o BTG coordenou com rating AAA?"}' \
-  "http://localhost:8000/graphrag/query"
+  -d '{"query":"quais ofertas o BTG coordenou com rating AAA?"}'
 ```
 
-## Exemplos de Perguntas
+## Exemplos
 
-### Relacionamentos (usa GraphRAG)
 - "Quais ofertas o BTG coordenou?"
-- "Quem são os coordenadores da Petrobras?"
-- "Qual a relação entre Eneva e XP?"
+- "Quem sao os coordenadores da Petrobras?"
+- "Encontre ofertas similares a debentures de energia."
+- "Resumo do mercado de ofertas primarias."
+- "Compare as ofertas da XP com as do BTG."
 
-### Similaridade (usa Qdrant)
-- "Encontre ofertas similares a debêntures de energia"
-- "Ofertas de CDB com rating alto"
+## Estrutura relacionada
 
-### Mercado (usa CVM)
-- "Resumo do mercado de ofertas primárias"
-- "Quantas debêntures foram registradas em 2025?"
+- `src/agents/`: grafo, estado e ferramentas.
+- `src/vectorstore/`: integracao Qdrant/GraphRAG.
+- `src/api/app.py`: endpoint `/graphrag/query`.
+- `frontend/src/App.tsx`: tela de chat.
 
-### Comparação
-- "Compare as ofertas da XP com as do BTG"
-- "Qual distribuidor tem mais ofertas de CRI?"
+## Regras de desenvolvimento
 
-## Funcionamento Interno
-
-1. Agente recebe pergunta em linguagem natural
-2. Decide qual(is) ferramenta(s) consultar
-3. Executa a ferramenta e processa resultado
-4. Formata resposta em português claro
-5. Se necessário, consulta múltiplas ferramentas
+- Preserve funcoes em `snake_case` e classes em `PascalCase`.
+- Use testes com mocks para fontes externas.
+- Nao grave chaves ou tokens em codigo.
+- Rode `pytest -q` para validar alteracoes de backend.

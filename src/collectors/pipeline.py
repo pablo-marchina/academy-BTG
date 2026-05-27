@@ -8,6 +8,7 @@ import logging
 from datetime import date, timedelta
 from typing import Dict, List, Tuple
 
+from ..analytics.consolidacao import consolidar_oferta, mesclar_ofertas
 from ..analytics.produto_map import normalizar_produto as _normalizar_produto_central
 from ..config import settings
 from ..models.raw import RawDocument, RawOffer
@@ -150,6 +151,7 @@ class CollectionPipeline:
         # ---------------------------------------------------------- #
         # Deduplicação                                                 #
         # ---------------------------------------------------------- #
+        todas_ofertas = [consolidar_oferta(o) for o in todas_ofertas]
         todas_ofertas = self._deduplicar(todas_ofertas)
 
         todas_ofertas = self._normalizar_produtos(todas_ofertas)
@@ -224,13 +226,14 @@ class CollectionPipeline:
 
     def _deduplicar(self, ofertas: List[RawOffer]) -> List[RawOffer]:
         """
-        Remove duplicatas mantendo a oferta da fonte mais confiável.
+        Mescla duplicatas preservando campos, candidatos e payloads brutos.
         Ofertas sem ISIN são mantidas separadamente (ainda não confirmadas).
         """
         com_codigo:  Dict[str, RawOffer] = {}
         sem_codigo:  List[RawOffer]      = []
 
         for oferta in ofertas:
+            oferta = consolidar_oferta(oferta)
             codigo = (oferta.get("codigo") or "").strip()
 
             if not codigo:
@@ -240,11 +243,7 @@ class CollectionPipeline:
             if codigo not in com_codigo:
                 com_codigo[codigo] = oferta
             else:
-                # Mantém a oferta da fonte mais confiável
-                p_nova   = source_rank(oferta["fonte"])
-                p_atual  = source_rank(com_codigo[codigo]["fonte"])
-                if p_nova < p_atual:
-                    com_codigo[codigo] = oferta
+                com_codigo[codigo] = mesclar_ofertas(com_codigo[codigo], oferta)
 
         resultado = list(com_codigo.values()) + sem_codigo
 

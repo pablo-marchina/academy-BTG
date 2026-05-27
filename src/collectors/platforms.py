@@ -41,6 +41,31 @@ PALAVRAS_RF = [
     "selic",
 ]
 
+SINAIS_OFERTA = [
+    "oferta",
+    "emiss",
+    "subscri",
+    "bookbuilding",
+    "reserva",
+    "prospecto",
+    "lamina",
+    "lÃ¢mina",
+    "encerramento",
+    "distribui",
+]
+
+SINAIS_CONTEUDO_GENERICO = [
+    "o que e",
+    "o que Ã©",
+    "vale mais a pena",
+    "depende do perfil",
+    "tipo de investimento",
+    "blog",
+    "aprenda",
+    "educacao financeira",
+    "educaÃ§Ã£o financeira",
+]
+
 CHROME_ARGS = [
     "--no-sandbox",
     "--disable-setuid-sandbox",
@@ -179,12 +204,15 @@ class PlatformCollector:
         produto = self._prod(texto)
         if produto not in {"cdb", "lci", "lca", "cri", "cra", "debenture", "fii"}:
             return None
+        taxa_raw = str(item.get("rate") or item.get("taxa") or item.get("yield") or "")
+        if not self._parece_oferta(texto, bool(taxa_raw or item.get("isin") or item.get("code") or item.get("codigo"))):
+            return None
         return RawOffer(
             codigo=item.get("isin") or item.get("code") or item.get("codigo") or "",
             emissor=item.get("issuer") or item.get("emissor") or item.get("bank") or "",
             produto=produto,
             indexador=self._idx(texto),
-            taxa_raw=str(item.get("rate") or item.get("taxa") or item.get("yield") or ""),
+            taxa_raw=taxa_raw,
             vencimento=str(item.get("maturity") or item.get("vencimento") or ""),
             rating=item.get("rating"),
             coordenador=coordenador,
@@ -217,6 +245,8 @@ class PlatformCollector:
                         continue
                     m = re.search(r"(\d+[,.]?\d*\s*%|\d+[,.]?\d*\s*[x]\s*CDI)", texto, flags=re.IGNORECASE)
                     taxa = m.group(0) if m else ""
+                    if not self._parece_oferta(texto.lower(), bool(taxa)):
+                        continue
                     ofertas.append(
                         RawOffer(
                             codigo="",
@@ -280,3 +310,9 @@ class PlatformCollector:
         if "%" in t:
             return "pre"
         return ""
+
+    def _parece_oferta(self, texto_lower: str, tem_taxa_ou_id: bool) -> bool:
+        if any(s in texto_lower for s in SINAIS_CONTEUDO_GENERICO):
+            return False
+        tem_sinal_oferta = any(s in texto_lower for s in SINAIS_OFERTA)
+        return bool(tem_taxa_ou_id or tem_sinal_oferta)

@@ -1,21 +1,24 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
 from datetime import date
+from urllib.parse import unquote
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 
 from ..analytics.anomalies import detectar_anomalia, listar_anomalias, treinar_deteccao_anomalias
 from ..analytics.derivados import metricas_derivados
 from ..analytics.matching import PerfilInvestidor, calcular_match
+from ..analytics.produto_map import normalizar_produto
 from ..analytics.score_ml import treinar_modelo
 from ..analytics.score_xgb import explicar_xgboost, prever_xgboost, treinar_xgboost
 from ..config import settings
 from ..db.engine import get_session, init_db
-from ..db.models import MacroDiaria, Oferta
+from ..db.models import AlertaCompetitivo, MacroDiaria, Oferta
 from .auth import verificar_api_key
 from .metrics import export_metrics
 from .middleware import RateLimitMiddleware
@@ -46,6 +49,13 @@ app = FastAPI(
     license_info={"name": "Proprietario"},
     lifespan=lifespan,
 )
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.add_middleware(RateLimitMiddleware, max_requests=60, window_seconds=60)
 
 
@@ -62,13 +72,17 @@ def _qualidade_dados(o: Oferta) -> str:
     return "alta"
 
 
-def _oferta_response(o: Oferta) -> OfertaResponse:
+def _texto(valor) -> str | None:
+    return str(valor) if valor is not None else None
+
+
+def _oferta_response(o: Oferta, db: Session | None = None) -> OfertaResponse:
     meta = o.metadata_json if isinstance(o.metadata_json, dict) else {}
     derivados = meta.get("derivados") if isinstance(meta.get("derivados"), dict) else {}
     metricas = meta.get("metricas_derivados") or metricas_derivados(meta)
     return OfertaResponse(
-        codigo=o.codigo, emissor=o.emissor, produto=o.produto,
-        indexador=o.indexador, taxa_raw=o.taxa_raw, rating=o.rating,
+        codigo=o.codigo or "", emissor=o.emissor or "", produto=normalizar_produto(o.produto or ""),
+        indexador=o.indexador or "", taxa_raw=o.taxa_raw or "", rating=o.rating,
         coordenador=o.coordenador, score=o.score_atratividade,
         score_confianca=o.score_confianca, qualidade_dados=_qualidade_dados(o),
         taxa_observada=bool(o.taxa_raw),
@@ -103,7 +117,65 @@ def _oferta_response(o: Oferta) -> OfertaResponse:
         insumos_derivados={campo: info.get("insumos") for campo, info in derivados.items() if isinstance(info, dict)},
         conflitos=meta.get("conflitos", []),
         percentual_campos_derivados=metricas.get("percentual_campos_derivados"),
+        cnpj=_texto(getattr(o, "cnpj", None)),
+        cnpj_emissor=_texto(getattr(o, "cnpj_emissor", None)),
+        cnpj_fundo=_texto(getattr(o, "cnpj_fundo", None)),
+        razao_social_cnpj=_texto(getattr(o, "razao_social_cnpj", None)),
+        nome_fantasia=_texto(getattr(o, "nome_fantasia", None)),
+        data_emissao=_texto(getattr(o, "data_emissao", None)),
+        data_registro=_texto(getattr(o, "data_registro", None)),
+        tipo_oferta=_texto(getattr(o, "tipo_oferta", None)),
+        garantias=_texto(getattr(o, "garantias", None)),
+        quantidade_total=_texto(getattr(o, "quantidade_total", None)),
+        municipio=_texto(getattr(o, "municipio", None)),
+        uf=_texto(getattr(o, "uf", None)),
+        natureza_juridica=_texto(getattr(o, "natureza_juridica", None)),
+        cnae_fiscal_descricao=_texto(getattr(o, "cnae_fiscal_descricao", None)),
+        situacao_cadastral=_texto(getattr(o, "situacao_cadastral", None)),
+        data_inicio_atividade=_texto(getattr(o, "data_inicio_atividade", None)),
+        endereco=_texto(getattr(o, "endereco", None)),
+        regime_distribuicao=_texto(getattr(o, "regime_distribuicao", None)),
+        mercado_negociacao=_texto(getattr(o, "mercado_negociacao", None)),
+        prazo_reserva_dias=getattr(o, "prazo_reserva_dias", None),
+        destinacao_recursos=_texto(getattr(o, "destinacao_recursos", None)),
+        id_requerimento=_texto(getattr(o, "id_requerimento", None)),
+        porte=_texto(getattr(o, "porte", None)),
+        capital_social=getattr(o, "capital_social", None),
+        data_situacao_cadastral=_texto(getattr(o, "data_situacao_cadastral", None)),
+        cep=_texto(getattr(o, "cep", None)),
+        especie=_texto(getattr(o, "especie", None)),
+        forma=_texto(getattr(o, "forma", None)),
+        prazo_dias=_texto(getattr(o, "prazo_dias", None)),
+        complementos=meta.get("complementos", {}),
+        campo_fontes=meta.get("campo_fontes", {}),
+        lacuna_motivos=meta.get("lacuna_motivos", {}),
+        fontes_indicadores_fii=meta.get("fontes_indicadores_fii", {}),
+        fontes_usadas=meta.get("fontes_expandidas", []),
+        metricas_derivados=metricas,
+        metricas_documentos=_metricas_documentos(o, db) if db is not None else None,
+        campo_candidatos=meta.get("campo_candidatos", {}),
+        dados_extras=meta.get("dados_extras", {}),
+        campos_preenchidos=_campos_preenchidos(o, meta),
+        metadata_json=meta,
     )
+
+
+def _buscar_oferta(db: Session, codigo: str) -> Oferta | None:
+    codigo_normalizado = unquote(codigo)
+    return db.query(Oferta).filter(Oferta.codigo == codigo_normalizado).first()
+
+
+def _campos_preenchidos(o: Oferta, meta: dict) -> dict:
+    resultado = {}
+    for coluna in Oferta.__table__.columns:
+        valor = getattr(o, coluna.name, None)
+        if valor not in (None, "", [], {}):
+            resultado[coluna.name] = valor.isoformat() if hasattr(valor, "isoformat") else valor
+    extras = (meta.get("dados_extras") or {}) if isinstance(meta.get("dados_extras"), dict) else {}
+    for chave, valor in extras.items():
+        if valor not in (None, "", [], {}) and chave not in resultado:
+            resultado[chave] = valor
+    return resultado
 
 
 def _dedup_evidencias(evidencias):
@@ -128,12 +200,23 @@ def root():
             "health": "/health",
             "ofertas": "/ofertas",
             "macro": "/macro",
+            "macro_calendar": "/macro/calendar",
             "match": "/match",
             "stats": "/stats",
             "ml": "/ml/treinar",
             "graphrag": "/graphrag/query",
             "competitivo": "/competitivo/coverage",
+            "competitivo_gaps": "/competitivo/gaps",
+            "competitivo_sem_btg": "/competitive/ofertas-sem-btg",
+            "competitivo_gaps_btg": "/competitive/gaps-btg-mercado",
             "qualidade": "/qualidade/ofertas",
+            "complementos": "/complementos/gerar",
+            "xai": "/offer/{codigo}/xai",
+            "opportunity": "/offer/{codigo}/opportunity",
+            "anomalias_v2": "/offer/{codigo}/anomalias",
+            "prospecto_discovery": "/prospecto/discovery/{codigo}",
+            "prospecto_download": "/prospecto/baixar/{codigo}",
+            "prospecto_extract": "/prospecto/extrair/{codigo}",
         },
     }
 
@@ -163,11 +246,11 @@ def listar_ofertas(
     publico_alvo: Optional[str] = None,
     status_ciclo: Optional[str] = None,
     score_min: float = Query(default=0, ge=0),
-    limite: int = Query(default=50, ge=1, le=200),
+    limite: int = Query(default=50, ge=1, le=1000),
     db: Session = Depends(get_session),
     _=Depends(verificar_api_key),
 ):
-    q = db.query(Oferta).filter(Oferta.score_atratividade.isnot(None))
+    q = db.query(Oferta)
     if produto:
         q = q.filter(Oferta.produto.ilike(produto.lower()))
     if emissor:
@@ -182,30 +265,24 @@ def listar_ofertas(
         q = q.filter(Oferta.status_ciclo == status_ciclo)
     if score_min > 0:
         q = q.filter(Oferta.score_atratividade >= score_min)
-    ofertas = q.order_by(Oferta.score_atratividade.desc()).limit(limite).all()
+    ofertas = q.order_by(Oferta.score_atratividade.is_(None), Oferta.score_atratividade.desc()).limit(limite).all()
     return [_oferta_response(o) for o in ofertas]
 
 
-@app.get("/ofertas/{codigo}", response_model=OfertaResponse)
-def detalhe_oferta(codigo: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
-    o = db.query(Oferta).filter(Oferta.codigo == codigo).first()
-    if not o:
-        raise HTTPException(404, "Oferta nao encontrada")
-    return _oferta_response(o)
-
-
 @app.get("/ofertas/{codigo}/360")
+@app.get("/ofertas/{codigo:path}/360")
 def detalhe_oferta_360(codigo: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
-    o = db.query(Oferta).filter(Oferta.codigo == codigo).first()
+    o = _buscar_oferta(db, codigo)
     if not o:
         raise HTTPException(404, "Oferta nao encontrada")
+    codigo_real = o.codigo
 
     from ..db.models import Documento, ExtracaoCampo, ScoreLog
-    log = db.query(ScoreLog).filter(ScoreLog.oferta_id == codigo).order_by(ScoreLog.criado_em.desc()).first()
-    docs = db.query(Documento).filter(Documento.oferta_id == codigo).all()
-    evidencias = _dedup_evidencias(db.query(ExtracaoCampo).filter(ExtracaoCampo.oferta_id == codigo).all())
+    log = db.query(ScoreLog).filter(ScoreLog.oferta_id == codigo_real).order_by(ScoreLog.criado_em.desc()).first()
+    docs = db.query(Documento).filter(Documento.oferta_id == codigo_real).all()
+    evidencias = _dedup_evidencias(db.query(ExtracaoCampo).filter(ExtracaoCampo.oferta_id == codigo_real).all())
 
-    res = _oferta_response(o).dict()
+    res = _oferta_response(o, db).dict()
     res["score_log"] = {
         "score_total": log.score_total,
         "score_confianca": log.score_confianca,
@@ -241,11 +318,13 @@ def detalhe_oferta_360(codigo: str, db: Session = Depends(get_session), _=Depend
 
 
 @app.get("/ofertas/{codigo}/evidencias")
+@app.get("/ofertas/{codigo:path}/evidencias")
 def evidencias_oferta(codigo: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
     from ..db.models import ExtracaoCampo
-    evidencias = _dedup_evidencias(db.query(ExtracaoCampo).filter(ExtracaoCampo.oferta_id == codigo).all())
+    codigo_real = unquote(codigo)
+    evidencias = _dedup_evidencias(db.query(ExtracaoCampo).filter(ExtracaoCampo.oferta_id == codigo_real).all())
     return {
-        "codigo": codigo,
+        "codigo": codigo_real,
         "total": len(evidencias),
         "evidencias": [
             {
@@ -265,16 +344,18 @@ def evidencias_oferta(codigo: str, db: Session = Depends(get_session), _=Depends
 
 
 @app.get("/ofertas/{codigo}/briefing")
+@app.get("/ofertas/{codigo:path}/briefing")
 def briefing_oferta(codigo: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
     from ..analytics.recomendacao import gerar_briefing_oferta
     from ..db.models import ExtracaoCampo, ScoreLog
 
-    o = db.query(Oferta).filter(Oferta.codigo == codigo).first()
+    o = _buscar_oferta(db, codigo)
     if not o:
         raise HTTPException(404, "Oferta nao encontrada")
+    codigo_real = o.codigo
 
-    log = db.query(ScoreLog).filter(ScoreLog.oferta_id == codigo).order_by(ScoreLog.criado_em.desc()).first()
-    evidencias_count = len(_dedup_evidencias(db.query(ExtracaoCampo).filter(ExtracaoCampo.oferta_id == codigo).all()))
+    log = db.query(ScoreLog).filter(ScoreLog.oferta_id == codigo_real).order_by(ScoreLog.criado_em.desc()).first()
+    evidencias_count = len(_dedup_evidencias(db.query(ExtracaoCampo).filter(ExtracaoCampo.oferta_id == codigo_real).all()))
     oferta = _oferta_response(o).dict()
     oferta["score_atratividade"] = o.score_atratividade
     briefing = gerar_briefing_oferta(
@@ -286,8 +367,17 @@ def briefing_oferta(codigo: str, db: Session = Depends(get_session), _=Depends(v
     return briefing
 
 
+@app.get("/ofertas/{codigo:path}", response_model=OfertaResponse)
+def detalhe_oferta(codigo: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
+    o = _buscar_oferta(db, codigo)
+    if not o:
+        raise HTTPException(404, "Oferta nao encontrada")
+    return _oferta_response(o, db)
+
+
 def _campos_esperados(produto: str | None) -> list[str]:
-    if str(produto or "").lower() == "fii":
+    produto_norm = normalizar_produto(str(produto or ""))
+    if produto_norm in {"fii", "fiagro"}:
         return [
             "ticker",
             "emissor",
@@ -480,6 +570,38 @@ def _agregar_metricas_documentos(ofertas: list[Oferta], db: Session) -> dict:
         "pdfs_com_evidencia_util": uteis,
         "percentual_pdfs_analisados": round(analisados / total, 3) if total else 0,
         "percentual_pdfs_com_evidencia_util": round(uteis / total, 3) if total else 0,
+    }
+
+
+@app.post("/complementos/gerar")
+def gerar_complementos(
+    codigo: Optional[str] = Query(None, description="Codigo da oferta de referencia; quando vazio, processa todas"),
+    db: Session = Depends(get_session),
+    _=Depends(verificar_api_key),
+):
+    from ..analytics.complementos import gerar_complementos_universais
+
+    if codigo and not db.query(Oferta).filter(Oferta.codigo == codigo).first():
+        raise HTTPException(404, "Oferta nao encontrada")
+
+    macro_row = db.query(MacroDiaria).order_by(MacroDiaria.data.desc()).first()
+    macro_dict = {
+        "selic_atual": macro_row.selic_atual,
+        "ipca_12m": macro_row.ipca_12m,
+        "regime_mercado": macro_row.regime_mercado,
+        "curva_di": macro_row.curva_di,
+    } if macro_row else {}
+
+    q = db.query(Oferta)
+    if codigo:
+        q = q.filter(Oferta.codigo == codigo)
+    ofertas = q.all()
+    gerar_complementos_universais(ofertas, macro_dict)
+    db.commit()
+    return {
+        "status": "ok",
+        "codigo": codigo,
+        "ofertas_processadas": len(ofertas),
     }
 
 
@@ -722,6 +844,260 @@ def enriquecer(
     logger.info("[Enriquecer] Iniciando enriquecimento em massa")
     relatorio = enriquecer_todas_ofertas(force=force, incluir_jina=incluir_jina)
     return relatorio
+
+
+@app.get("/offer/{codigo:path}/xai")
+def offer_xai(codigo: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
+    from ..analytics.xai_explainer import obter_xai_para_oferta
+    from ..analytics.score import calcular_score
+    o = _buscar_oferta(db, codigo)
+    if not o:
+        raise HTTPException(404, "Oferta nao encontrada")
+    oferta_dict = _oferta_response(o).dict() if hasattr(_oferta_response(o), 'dict') else _oferta_response(o).model_dump()
+    oferta_dict["score_atratividade"] = o.score_atratividade
+    xai = obter_xai_para_oferta(oferta_dict)
+    meta = o.metadata_json if isinstance(o.metadata_json, dict) else {}
+    return {
+        "codigo": o.codigo,
+        "emissor": o.emissor,
+        "produto": o.produto,
+        "xai": xai,
+        "score": o.score_atratividade,
+        "taxa_estimada": getattr(o, "is_taxa_estimada", False),
+        "fontes": {
+            "curva_di": "BCB SGS",
+            "premio_credito": "ANBIMA Secundário",
+            "sentiment": "CVM IPE + RSS",
+            "rating": o.rating or "N/D",
+        },
+    }
+
+
+@app.get("/offer/{codigo:path}/opportunity")
+def offer_opportunity(codigo: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
+    from ..analytics.opportunity_evaluator import avaliar_oportunidade
+    o = _buscar_oferta(db, codigo)
+    if not o:
+        raise HTTPException(404, "Oferta nao encontrada")
+    oferta_dict = _oferta_response(o).dict() if hasattr(_oferta_response(o), 'dict') else _oferta_response(o).model_dump()
+    oferta_dict["score_atratividade"] = o.score_atratividade
+    oferta_dict["spread_curva_bps"] = o.spread_curva_bps
+    oferta_dict["prazo_meses"] = o.prazo_meses
+    oferta_dict["prazo_reserva_dias"] = o.prazo_reserva_dias
+    oportunidade = avaliar_oportunidade(oferta_dict)
+    return {
+        "codigo": o.codigo,
+        "emissor": o.emissor,
+        "oportunidade": oportunidade,
+    }
+
+
+@app.get("/offer/{codigo:path}/anomalias")
+def offer_anomalias(codigo: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
+    from ..analytics.anomalies_v2 import detectar_anomalias_v2
+    o = _buscar_oferta(db, codigo)
+    if not o:
+        raise HTTPException(404, "Oferta nao encontrada")
+    oferta_dict = _oferta_response(o).dict() if hasattr(_oferta_response(o), 'dict') else _oferta_response(o).model_dump()
+    oferta_dict["score_total"] = o.score_atratividade
+    oferta_dict["spread_bps"] = o.spread_curva_bps
+    oferta_dict["prazo_meses"] = o.prazo_meses
+    oferta_dict["produto"] = o.produto
+    oferta_dict["indexador"] = o.indexador
+    oferta_dict["rating"] = o.rating
+    anomalias = detectar_anomalias_v2(oferta_dict)
+    return {"codigo": o.codigo, "total": len(anomalias), "anomalias": anomalias}
+
+
+@app.get("/macro/calendar")
+def macro_calendar(_=Depends(verificar_api_key)):
+    from ..collectors.calendar_macro import obter_calendario_macro
+    eventos = obter_calendario_macro(dias=30)
+    return {"total": len(eventos), "eventos": eventos}
+
+
+@app.get("/competitive/ofertas-sem-btg")
+def competitive_ofertas_sem_btg(_=Depends(verificar_api_key)):
+    from ..analytics.competitive_intel import ofertas_sem_btg
+    return {"ofertas": ofertas_sem_btg(), "total": len(ofertas_sem_btg())}
+
+
+@app.get("/competitive/gaps-btg-mercado")
+def competitive_gaps_btg_mercado(_=Depends(verificar_api_key)):
+    from ..analytics.competitive_intel import gap_btg_vs_mercado
+    return {"gaps": gap_btg_vs_mercado()}
+
+
+@app.get("/competitive/taxa-media/{indexador}")
+def competitive_taxa_media(indexador: str, _=Depends(verificar_api_key)):
+    from ..analytics.competitive_intel import taxa_media_mercado
+    return taxa_media_mercado(indexador)
+
+
+@app.get("/competitive/historico-emissor/{cnpj}")
+def competitive_historico_emissor(cnpj: str, _=Depends(verificar_api_key)):
+    from ..analytics.competitive_intel import historico_taxa_emissor
+    return {"cnpj": cnpj, "ofertas": historico_taxa_emissor(cnpj)}
+
+
+@app.get("/api/v1/alerts")
+def listar_alertas(
+    tipo: Optional[str] = Query(None),
+    criticidade: Optional[str] = Query(None),
+    lido: Optional[bool] = Query(None),
+    db: Session = Depends(get_session),
+    _=Depends(verificar_api_key),
+):
+    query = db.query(AlertaCompetitivo)
+    if tipo:
+        query = query.filter(AlertaCompetitivo.tipo == tipo)
+    if criticidade:
+        query = query.filter(AlertaCompetitivo.criticidade == criticidade)
+    if lido is not None:
+        query = query.filter(AlertaCompetitivo.lido == lido)
+    alertas = query.order_by(AlertaCompetitivo.timestamp.desc()).all()
+    return [
+        {
+            "id": a.id,
+            "tipo": a.tipo,
+            "criticidade": a.criticidade,
+            "mensagem": a.mensagem,
+            "oferta_id": a.oferta_id,
+            "oferta_codigo": a.oferta_codigo,
+            "oferta_emissor": a.oferta_emissor,
+            "valor": a.valor,
+            "threshold": a.threshold,
+            "detalhes": a.detalhes,
+            "timestamp": a.timestamp.isoformat() if a.timestamp else None,
+            "lido": a.lido,
+            "descartado": a.descartado,
+        }
+        for a in alertas
+    ]
+
+
+@app.get("/api/v1/alerts/{id}")
+def detalhe_alerta(id: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
+    a = db.query(AlertaCompetitivo).filter(AlertaCompetitivo.id == id).first()
+    if not a:
+        raise HTTPException(404, "Alerta nao encontrado")
+    return {
+        "id": a.id,
+        "tipo": a.tipo,
+        "criticidade": a.criticidade,
+        "mensagem": a.mensagem,
+        "oferta_id": a.oferta_id,
+        "oferta_codigo": a.oferta_codigo,
+        "oferta_emissor": a.oferta_emissor,
+        "valor": a.valor,
+        "threshold": a.threshold,
+        "detalhes": a.detalhes,
+        "timestamp": a.timestamp.isoformat() if a.timestamp else None,
+        "lido": a.lido,
+        "descartado": a.descartado,
+    }
+
+
+@app.post("/api/v1/alerts/{id}/read")
+def marcar_lido(id: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
+    a = db.query(AlertaCompetitivo).filter(AlertaCompetitivo.id == id).first()
+    if not a:
+        raise HTTPException(404, "Alerta nao encontrado")
+    a.lido = True
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/v1/alerts/{id}/dismiss")
+def descartar(id: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
+    a = db.query(AlertaCompetitivo).filter(AlertaCompetitivo.id == id).first()
+    if not a:
+        raise HTTPException(404, "Alerta nao encontrado")
+    a.descartado = True
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/api/v1/alerts/{id}")
+def remover_alerta(id: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
+    a = db.query(AlertaCompetitivo).filter(AlertaCompetitivo.id == id).first()
+    if not a:
+        raise HTTPException(404, "Alerta nao encontrado")
+    db.delete(a)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/prospecto/discovery/{codigo}")
+def prospecto_discovery(codigo: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
+    from ..extractors.prospecto_discovery import descobrir_prospectos
+    o = db.query(Oferta).filter(Oferta.codigo == codigo).first()
+    if not o:
+        raise HTTPException(404, "Oferta nao encontrada")
+    meta = o.metadata_json if isinstance(o.metadata_json, dict) else {}
+    id_requerimento = getattr(o, "id_requerimento", None) or meta.get("id_requerimento", "")
+    url_emissor = meta.get("endereco", "") if "ri" in (meta.get("endereco", "") or "").lower() else None
+    if not id_requerimento:
+        raise HTTPException(400, "Oferta sem id_requerimento. Nao e possivel buscar prospectos.")
+    documentos = descobrir_prospectos(str(id_requerimento), url_emissor)
+    return {"codigo": codigo, "id_requerimento": id_requerimento, "documentos": documentos}
+
+
+@app.post("/prospecto/baixar/{codigo}")
+def prospecto_baixar(
+    codigo: str,
+    url: str = Query(..., description="URL do prospecto para download"),
+    db: Session = Depends(get_session),
+    _=Depends(verificar_api_key),
+):
+    from ..extractors.pdf_downloader import baixar_prospecto
+    o = db.query(Oferta).filter(Oferta.codigo == codigo).first()
+    if not o:
+        raise HTTPException(404, "Oferta nao encontrada")
+    meta = o.metadata_json if isinstance(o.metadata_json, dict) else {}
+    id_requerimento = getattr(o, "id_requerimento", None) or meta.get("id_requerimento", "")
+    resultado = baixar_prospecto(url, codigo, str(id_requerimento) if id_requerimento else None)
+    if resultado is None:
+        raise HTTPException(502, "Falha ao baixar prospecto")
+    return {"codigo": codigo, "status": "baixado", "resultado": resultado}
+
+
+@app.post("/prospecto/extrair/{codigo}")
+def prospecto_extrair(
+    codigo: str,
+    db: Session = Depends(get_session),
+    _=Depends(verificar_api_key),
+):
+    from ..db.models import Documento
+    from ..extractors.documentos_pdf import extrair_texto_paginas
+    from ..extractors.prospecto_extractor import extrair_termos_prospecto
+    from ..extractors.prospecto_validador import validar_extracao
+
+    o = db.query(Oferta).filter(Oferta.codigo == codigo).first()
+    if not o:
+        raise HTTPException(404, "Oferta nao encontrada")
+    docs = db.query(Documento).filter(Documento.oferta_id == codigo).all()
+    if not docs:
+        raise HTTPException(404, "Nenhum documento encontrado para a oferta")
+
+    resultados = []
+    for doc in docs:
+        path = f"data/pdfs/{doc.nome_arquivo}"
+        paginas = extrair_texto_paginas(path)
+        if not paginas:
+            continue
+        produto = o.produto or "rf"
+        extracao = extrair_termos_prospecto(paginas, produto)
+        if extracao:
+            validacao = validar_extracao(extracao, produto)
+            resultados.append({
+                "documento_id": doc.id,
+                "documento": doc.nome_arquivo,
+                "extracao": extracao,
+                "validacao": validacao,
+            })
+
+    return {"codigo": codigo, "documentos_analisados": len(resultados), "resultados": resultados}
 
 
 @app.post("/webhook/whatsapp")

@@ -13,6 +13,8 @@ from typing import Optional, Set
 
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from ..config import settings
+
 API_KEYS: Set[str] = set()
 API_KEYS_FILE = Path("data/api_keys.json")
 
@@ -53,6 +55,12 @@ API_KEYS = _carregar_chaves()
 
 
 def verificar_api_key(credentials: Optional[HTTPAuthorizationCredentials] = Security(security)) -> str:
+    env = os.environ.get("ENV", settings.ENV).lower()
+    auth_disabled_raw = os.environ.get("API_AUTH_DISABLED", str(settings.API_AUTH_DISABLED))
+    auth_disabled = auth_disabled_raw.lower() in {"1", "true", "yes", "on"}
+    if env != "production" and auth_disabled:
+        return "development-auth-disabled"
+
     if credentials is None:
         raise HTTPException(
             status_code=401,

@@ -186,3 +186,9 @@ def _normalizar(valor: Any) -> str:
     texto = "".join(ch for ch in texto if not unicodedata.combining(ch))
     texto = re.sub(r"\s+", " ", texto)
     return texto.strip()
+
+
+def extrair_texto_paginas(caminho: str, max_paginas: int = 50) -> list[dict]:
+    from .prospecto import extrair_paginas_pdf
+    paginas, total = extrair_paginas_pdf(caminho, max_paginas)
+    return paginas

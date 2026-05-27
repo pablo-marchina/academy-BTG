@@ -56,6 +56,11 @@ class Settings(BaseSettings):
     # Webhook
     WEBHOOK_URL: str = ""
 
+    # API / frontend local
+    ENV: str = "development"
+    API_AUTH_DISABLED: bool = False
+    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+
     # URLs base
     ANBIMA_BASE_URL: str = "https://api.anbima.com.br"
     CVM_BASE_URL: str = "https://dados.cvm.gov.br"

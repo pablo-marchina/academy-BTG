@@ -27,9 +27,15 @@ SOURCE_CATALOG: dict[str, SourceDefinition] = {
     "ri_empresas": SourceDefinition("ri_empresas", "emissor_publico", 90, materializa_oferta=False),
     "rating_agencies": SourceDefinition("rating_agencies", "rating_publico", 90, materializa_oferta=False),
     "securitizadoras": SourceDefinition("securitizadoras", "emissor_publico", 95),
+    "btg_api": SourceDefinition("btg_api", "plataforma_publica", 100),
+    "xp_api": SourceDefinition("xp_api", "plataforma_publica", 100),
+    "genial_api": SourceDefinition("genial_api", "plataforma_publica", 100),
     "btg_jina": SourceDefinition("btg_jina", "plataforma_publica", 110),
     "xp_jina": SourceDefinition("xp_jina", "plataforma_publica", 110),
     "genial_jina": SourceDefinition("genial_jina", "plataforma_publica", 110),
+    "btg_html": SourceDefinition("btg_html", "plataforma_publica", 120),
+    "xp_html": SourceDefinition("xp_html", "plataforma_publica", 120),
+    "genial_html": SourceDefinition("genial_html", "plataforma_publica", 120),
     "calculo_derivado": SourceDefinition("calculo_derivado", "derivado_auditavel", 900, materializa_oferta=False),
 }
 
