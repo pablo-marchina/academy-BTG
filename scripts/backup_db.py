@@ -1,8 +1,9 @@
 from __future__ import annotations
+
 import subprocess
 import sys
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
 
 
 def backup_sqlite():

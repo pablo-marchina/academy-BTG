@@ -6,16 +6,14 @@ from datetime import date
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-
-from ..config import settings
-
-logger = logging.getLogger(__name__)
 from sqlalchemy.orm import Session
 
 from ..analytics.anomalies import detectar_anomalia, listar_anomalias, treinar_deteccao_anomalias
+from ..analytics.derivados import metricas_derivados
 from ..analytics.matching import PerfilInvestidor, calcular_match
 from ..analytics.score_ml import treinar_modelo
 from ..analytics.score_xgb import explicar_xgboost, prever_xgboost, treinar_xgboost
+from ..config import settings
 from ..db.engine import get_session, init_db
 from ..db.models import MacroDiaria, Oferta
 from .auth import verificar_api_key
@@ -30,6 +28,8 @@ from .schemas import (
     PipelineRunResponse,
     StatsResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -63,6 +63,9 @@ def _qualidade_dados(o: Oferta) -> str:
 
 
 def _oferta_response(o: Oferta) -> OfertaResponse:
+    meta = o.metadata_json if isinstance(o.metadata_json, dict) else {}
+    derivados = meta.get("derivados") if isinstance(meta.get("derivados"), dict) else {}
+    metricas = meta.get("metricas_derivados") or metricas_derivados(meta)
     return OfertaResponse(
         codigo=o.codigo, emissor=o.emissor, produto=o.produto,
         indexador=o.indexador, taxa_raw=o.taxa_raw, rating=o.rating,
@@ -95,6 +98,11 @@ def _oferta_response(o: Oferta) -> OfertaResponse:
         preco_tela=getattr(o, 'preco_tela', None),
         liquidez_diaria_mm=getattr(o, 'liquidez_diaria_mm', None),
         desconto_premio_tela_pct=getattr(o, 'desconto_premio_tela_pct', None),
+        campos_derivados=derivados,
+        formulas={campo: info.get("formula") for campo, info in derivados.items() if isinstance(info, dict)},
+        insumos_derivados={campo: info.get("insumos") for campo, info in derivados.items() if isinstance(info, dict)},
+        conflitos=meta.get("conflitos", []),
+        percentual_campos_derivados=metricas.get("percentual_campos_derivados"),
     )
 
 
@@ -203,7 +211,18 @@ def detalhe_oferta_360(codigo: str, db: Session = Depends(get_session), _=Depend
         "score_confianca": log.score_confianca,
         "decomposicao": log.decomposicao
     } if log else None
-    res["documentos"] = [{"nome_arquivo": d.nome_arquivo, "url": d.url, "tipo": d.tipo} for d in docs]
+    res["documentos"] = [
+        {
+            "id": d.id,
+            "nome_arquivo": d.nome_arquivo,
+            "url": d.url,
+            "tipo": d.tipo,
+            "fonte": d.fonte,
+            "metadata": d.metadata_json,
+            "inventario_documental": (d.metadata_json or {}).get("inventario_documental") if isinstance(d.metadata_json, dict) else None,
+        }
+        for d in docs
+    ]
     res["evidencias"] = [
         {
             "campo": e.campo,
@@ -213,6 +232,7 @@ def detalhe_oferta_360(codigo: str, db: Session = Depends(get_session), _=Depend
             "evidencia": e.evidencia,
             "status_revisao": e.status_revisao,
             "documento_id": e.documento_id,
+            "metadata": e.metadata_json,
         }
         for e in evidencias
     ]
@@ -301,6 +321,60 @@ def _valor_presente(valor) -> bool:
     return valor not in (None, "", [], {})
 
 
+def _fontes_indicadores(o: Oferta) -> dict:
+    metadata = o.metadata_json if isinstance(o.metadata_json, dict) else {}
+    fontes = metadata.get("fontes_indicadores_fii") or {}
+    return fontes if isinstance(fontes, dict) else {}
+
+
+def _complementos(o: Oferta) -> dict:
+    metadata = o.metadata_json if isinstance(o.metadata_json, dict) else {}
+    complementos = metadata.get("complementos") or {}
+    return complementos if isinstance(complementos, dict) else {}
+
+
+def _metricas_complementos(complementos: dict) -> dict:
+    metricas = complementos.get("metricas") if isinstance(complementos, dict) else {}
+    if isinstance(metricas, dict) and metricas:
+        return metricas
+    areas = complementos.get("areas") if isinstance(complementos, dict) else {}
+    if not isinstance(areas, dict) or not areas:
+        return {"total_areas": 0, "areas_completas": 0, "areas_vazias": 0, "percentual_areas_completas": 0}
+    completas = sum(1 for area in areas.values() if isinstance(area, dict) and area.get("campos"))
+    return {
+        "total_areas": len(areas),
+        "areas_completas": completas,
+        "areas_vazias": len(areas) - completas,
+        "percentual_areas_completas": round(completas / len(areas), 3),
+    }
+
+
+def _metricas_documentos(o: Oferta, db: Session) -> dict:
+    from ..db.models import Documento, ExtracaoCampo
+
+    docs = db.query(Documento).filter(Documento.oferta_id == o.codigo).all()
+    if not docs and o.id != o.codigo:
+        docs = db.query(Documento).filter(Documento.oferta_id == o.id).all()
+    inventarios = [
+        (d.metadata_json or {}).get("inventario_documental")
+        for d in docs
+        if isinstance(d.metadata_json, dict) and (d.metadata_json or {}).get("inventario_documental")
+    ]
+    analisados = sum(1 for i in inventarios if i.get("status_extracao") in {"analisado", "analisado_sem_evidencia_util"})
+    uteis = sum(1 for i in inventarios if i.get("campos_extraidos"))
+    evidencias_pdf = db.query(ExtracaoCampo).filter(ExtracaoCampo.oferta_id == o.codigo).count()
+    total = len(inventarios) or len(docs)
+    return {
+        "documentos_total": len(docs),
+        "pdfs_inventariados": len(inventarios),
+        "pdfs_analisados": analisados,
+        "pdfs_com_evidencia_util": uteis,
+        "percentual_pdfs_analisados": round(analisados / total, 3) if total else 0,
+        "percentual_pdfs_com_evidencia_util": round(uteis / total, 3) if total else 0,
+        "lacunas_resolvidas_por_pdf": evidencias_pdf,
+    }
+
+
 @app.get("/qualidade/ofertas")
 def qualidade_ofertas(
     produto: Optional[str] = None,
@@ -319,6 +393,10 @@ def qualidade_ofertas(
     total_campos = 0
     total_presentes = 0
     total_evidencias = 0
+    total_complementos = 0
+    total_areas = 0
+    total_areas_completas = 0
+    total_areas_vazias = 0
     for o in ofertas:
         esperados = _campos_esperados(o.produto)
         faltantes = [campo for campo in esperados if not _valor_presente(getattr(o, campo, None))]
@@ -327,6 +405,16 @@ def qualidade_ofertas(
         total_campos += len(esperados)
         total_presentes += presentes
         total_evidencias += evidencias_count
+        complementos = _complementos(o)
+        metricas_complementos = _metricas_complementos(complementos)
+        if complementos:
+            total_complementos += 1
+        total_areas += int(metricas_complementos.get("total_areas") or 0)
+        total_areas_completas += int(metricas_complementos.get("areas_completas") or 0)
+        total_areas_vazias += int(metricas_complementos.get("areas_vazias") or 0)
+        meta = o.metadata_json or {}
+        comp = meta.get("complementos", {}) or {}
+        metricas_docs = _metricas_documentos(o, db)
         linhas.append({
             "codigo": o.codigo,
             "produto": o.produto,
@@ -334,15 +422,64 @@ def qualidade_ofertas(
             "score": o.score_atratividade,
             "completude": round(presentes / len(esperados), 3) if esperados else 0,
             "faltantes": faltantes,
+            "fontes_campos": _fontes_indicadores(o),
+            "complementos": complementos,
+            "tem_complemento": bool(complementos),
+            "percentual_areas_completas": metricas_complementos.get("percentual_areas_completas", 0),
+            "areas_vazias": metricas_complementos.get("areas_vazias", 0),
+            "campos_por_status_complemento": metricas_complementos.get("campos_por_status", {}),
             "evidencias": evidencias_count,
             "qualidade_dados": _qualidade_dados(o),
+            "tem_cnpj": bool(meta.get("cnpj") or meta.get("campo_fontes", {}).get("cnpj")),
+            "tem_ticker": bool(getattr(o, "ticker", None)),
+            "tem_rating": bool(o.rating),
+            "tem_taxa_observada": bool(o.taxa_raw),
+            "tem_documento_sre": bool(meta.get("id_requerimento")),
+            "fontes_usadas": meta.get("fontes_expandidas", []),
+            "campos_derivados": meta.get("derivados", {}),
+            "conflitos": meta.get("conflitos", []),
+            "metricas_derivados": meta.get("metricas_derivados", metricas_derivados(meta)),
+            "metricas_documentos": metricas_docs,
         })
 
     return {
         "total_ofertas": len(ofertas),
         "completude_media": round(total_presentes / total_campos, 3) if total_campos else 0,
+        "percentual_com_complemento": round(total_complementos / len(ofertas), 3) if ofertas else 0,
+        "percentual_areas_completas": round(total_areas_completas / total_areas, 3) if total_areas else 0,
+        "areas_vazias": total_areas_vazias,
         "total_evidencias": total_evidencias,
+        "metricas_derivados": _agregar_metricas_derivados(ofertas),
+        "metricas_documentos": _agregar_metricas_documentos(ofertas, db),
         "ofertas": linhas,
+    }
+
+
+def _agregar_metricas_derivados(ofertas: list[Oferta]) -> dict:
+    total_derivados = 0
+    conflitos = 0
+    for oferta in ofertas:
+        meta = oferta.metadata_json if isinstance(oferta.metadata_json, dict) else {}
+        total_derivados += len(meta.get("derivados", {}) or {})
+        conflitos += len(meta.get("conflitos", []) or [])
+    return {
+        "campos_derivados": total_derivados,
+        "conflitos": conflitos,
+        "media_campos_derivados_por_oferta": round(total_derivados / len(ofertas), 2) if ofertas else 0,
+    }
+
+
+def _agregar_metricas_documentos(ofertas: list[Oferta], db: Session) -> dict:
+    metricas = [_metricas_documentos(o, db) for o in ofertas]
+    total = sum(m["documentos_total"] for m in metricas)
+    analisados = sum(m["pdfs_analisados"] for m in metricas)
+    uteis = sum(m["pdfs_com_evidencia_util"] for m in metricas)
+    return {
+        "documentos_total": total,
+        "pdfs_analisados": analisados,
+        "pdfs_com_evidencia_util": uteis,
+        "percentual_pdfs_analisados": round(analisados / total, 3) if total else 0,
+        "percentual_pdfs_com_evidencia_util": round(uteis / total, 3) if total else 0,
     }
 
 
@@ -446,13 +583,12 @@ async def pipeline_run(
     data_inicio: Optional[str] = Query(None),
     data_fim: Optional[str] = Query(None),
     force: bool = Query(default=False),
-    demo: bool = Query(default=False),
     _=Depends(verificar_api_key),
 ):
     from ..agents.gestor import run_pipeline
     di = date.fromisoformat(data_inicio) if data_inicio else None
     df = date.fromisoformat(data_fim) if data_fim else None
-    resultado = await run_pipeline(data_inicio=di, data_fim=df, force=force, demo=demo, baixar_pdfs=not demo)
+    resultado = await run_pipeline(data_inicio=di, data_fim=df, force=force)
     return PipelineRunResponse(
         data_inicio=str(di or resultado.get("data_inicio", "")),
         status=resultado.get("status", "concluido"),
@@ -563,6 +699,29 @@ def competitive_share(_=Depends(verificar_api_key)):
 def competitive_pricing(_=Depends(verificar_api_key)):
     from ..analytics.competitive_intel import pricing_heatmap
     return {"pricing": pricing_heatmap()}
+
+
+@app.post("/backfill")
+def backfill(
+    reconciliar: bool = Query(default=False, description="Reconciliar extracoes antes do backfill"),
+    _=Depends(verificar_api_key),
+):
+    from scripts.backfill_complementos import backfill_complementos
+    logger.info("[Backfill] Iniciando geracao de complementos para todas as ofertas")
+    relatorio = backfill_complementos(reconciliar=reconciliar)
+    return relatorio
+
+
+@app.post("/enriquecer")
+def enriquecer(
+    incluir_jina: bool = Query(default=False, description="Incluir ofertas jina no enriquecimento"),
+    force: bool = Query(default=False, description="Forcar re-enriquecimento"),
+    _=Depends(verificar_api_key),
+):
+    from scripts.enriquecer_ofertas import enriquecer_todas_ofertas
+    logger.info("[Enriquecer] Iniciando enriquecimento em massa")
+    relatorio = enriquecer_todas_ofertas(force=force, incluir_jina=incluir_jina)
+    return relatorio
 
 
 @app.post("/webhook/whatsapp")

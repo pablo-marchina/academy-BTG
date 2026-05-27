@@ -45,10 +45,19 @@ def _carregar_dados():
             spread = o.spread_curva_bps
             rating = _rating_num(o.rating)
             produto = o.produto or ""
+            meta = o.metadata_json or {}
+            derivados = meta.get("derivados", {}) if isinstance(meta.get("derivados"), dict) else {}
+            metricas_derivados = meta.get("metricas_derivados", {}) if isinstance(meta.get("metricas_derivados"), dict) else {}
             data.append({
                 "spread_bps": spread,
                 "rating_num": rating,
                 "volume_mm": o.volume_mm or 0,
+                "tem_pvp_derivado": 1 if "p_vp" in derivados else 0,
+                "tem_spread_derivado": 1 if "spread_bps" in derivados or "spread_curva_bps" in derivados else 0,
+                "tem_taxa_liquida": 1 if bool(o.taxa_liquida or "taxa_liquida" in derivados) else 0,
+                "pct_campos_derivados": metricas_derivados.get("percentual_campos_derivados", 0),
+                "pct_campos_observados": metricas_derivados.get("percentual_campos_observados", 0),
+                "pct_campos_indisponiveis": metricas_derivados.get("percentual_campos_indisponiveis", 0),
                 "score": o.score_atratividade or 50,
                 "produto": produto,
             })
@@ -91,7 +100,14 @@ def treinar_xgboost() -> Dict[str, Any]:
 
     _score_medio = float(df["score"].mean())
     produto_dummies = pd.get_dummies(df["produto"], prefix="prod")
-    X = pd.concat([df[["spread_bps", "rating_num", "volume_mm"]], produto_dummies], axis=1)
+    X = pd.concat([
+        df[[
+            "spread_bps", "rating_num", "volume_mm", "tem_pvp_derivado",
+            "tem_spread_derivado", "tem_taxa_liquida", "pct_campos_derivados",
+            "pct_campos_observados", "pct_campos_indisponiveis",
+        ]],
+        produto_dummies,
+    ], axis=1)
     y = df["score"]
     _features_xgb = X.columns.tolist()
 
@@ -136,6 +152,17 @@ def prever_xgboost(oferta: Dict[str, Any]) -> Dict[str, Any]:
         "rating_num": _rating_num(oferta.get("rating", "")),
         "volume_mm": oferta.get("volume_mm", 0) or 0,
     }
+    meta = oferta.get("metadata", {}) or {}
+    derivados = meta.get("derivados", {}) if isinstance(meta.get("derivados"), dict) else {}
+    metricas_derivados = meta.get("metricas_derivados", {}) if isinstance(meta.get("metricas_derivados"), dict) else {}
+    row.update({
+        "tem_pvp_derivado": 1 if "p_vp" in derivados else 0,
+        "tem_spread_derivado": 1 if "spread_bps" in derivados or "spread_curva_bps" in derivados else 0,
+        "tem_taxa_liquida": 1 if oferta.get("taxa_liquida") or "taxa_liquida" in derivados else 0,
+        "pct_campos_derivados": metricas_derivados.get("percentual_campos_derivados", 0),
+        "pct_campos_observados": metricas_derivados.get("percentual_campos_observados", 0),
+        "pct_campos_indisponiveis": metricas_derivados.get("percentual_campos_indisponiveis", 0),
+    })
     for feat in _features_xgb:
         if feat.startswith("prod_"):
             row[feat] = 1 if feat == f"prod_{oferta.get('produto', '')}" else 0

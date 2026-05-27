@@ -1,6 +1,7 @@
 from .anomalies import detectar_anomalia, listar_anomalias
 from .backtest import backtest_score, calcular_fair_value_spread
 from .clustering import clusterizar_ofertas
+from .derivados import derivar_oferta_db, derivar_oferta_dict, derivar_ofertas_db, metricas_derivados
 from .matching import PerfilInvestidor, calcular_match, rankear_para_perfil
 from .normalizacao import gross_up_ir, normalizar_oferta, normalizar_taxa, spread_vs_curva
 from .score import calcular_score
@@ -16,4 +17,5 @@ __all__ = [
     "treinar_modelo", "prever_score",
     "treinar_xgboost", "prever_xgboost",
     "detectar_anomalia", "listar_anomalias",
+    "derivar_oferta_dict", "derivar_oferta_db", "derivar_ofertas_db", "metricas_derivados",
 ]

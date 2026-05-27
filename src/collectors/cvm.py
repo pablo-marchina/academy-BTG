@@ -232,6 +232,8 @@ class CVMCollector:
         import asyncio
         sem = asyncio.Semaphore(max_concurrent)
         async def _baixar(d):
+            if d.get("caminho_local"):
+                return d
             async with sem:
                 d["caminho_local"] = await self.download_prospecto(d)
             return d

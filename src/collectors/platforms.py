@@ -19,7 +19,27 @@ PLATAFORMAS = {
     "genial": {"url": "https://www.genialinvestimentos.com.br/renda-fixa", "nome": "Genial"},
 }
 
-PALAVRAS_RF = ["cdb", "lci", "lca", "cri", "cra", "debenture", "debentures", "% cdi", "ipca", "prefixado", "selic"]
+PALAVRAS_RF = [
+    "cdb",
+    "lci",
+    "lca",
+    "cri",
+    "cra",
+    "debenture",
+    "debentures",
+    "fii",
+    "fundo imobiliario",
+    "fundo imobiliário",
+    "fiagro",
+    "follow-on",
+    "follow on",
+    "oferta publica",
+    "oferta pública",
+    "% cdi",
+    "ipca",
+    "prefixado",
+    "selic",
+]
 
 CHROME_ARGS = [
     "--no-sandbox",
@@ -243,7 +263,7 @@ class PlatformCollector:
             return "cra"
         if "debenture" in t or "debentures" in t:
             return "debenture"
-        if "fii" in t:
+        if "fii" in t or "fundo imobiliario" in t or "fundo imobiliário" in t or "fiagro" in t:
             return "fii"
         return "outro"
 

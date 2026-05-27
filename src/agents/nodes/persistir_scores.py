@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 
 from ...analytics.ciclo import inferir_status_ciclo
+from ...analytics.complementos import gerar_complementos_universais, resumo_complementos
+from ...analytics.derivados import derivar_oferta_db
 from ...db.engine import SessionLocal, init_db
 from ...db.models import Oferta, ScoreLog
 from ..state import PipelineState
@@ -79,8 +81,20 @@ def node_persistir_scores(state: PipelineState) -> PipelineState:
                     or meta.get("desconto_premio_tela_pct")
                     or o.desconto_premio_tela_pct
                 )
+                derivar_oferta_db(o, state.get("macro", {}))
 
+        session.flush()
+        ofertas_db = session.query(Oferta).all()
+        for oferta_db in ofertas_db:
+            derivar_oferta_db(oferta_db, state.get("macro", {}))
+        gerar_complementos_universais(ofertas_db, state.get("macro", {}))
+        state.setdefault("analise", {})["complementos"] = resumo_complementos(ofertas_db)
         session.commit()
+
+        sem_comp = sum(1 for o in ofertas_db if not (isinstance(o.metadata_json, dict) and o.metadata_json.get("tem_complemento")))
+        if sem_comp:
+            logger.warning(f"[Persistir] {sem_comp} ofertas ficaram sem complementos apos geracao")
+
         logger.info(f"[Persistir] {len(scores)} scores persistidos")
     except Exception as e:
         session.rollback()

@@ -14,10 +14,11 @@ from ..models.raw import RawDocument, RawOffer
 from .anbima import ANBIMACollector
 from .bcb_collector import BCBCollector
 from .calendar_br import eh_dia_util
+from .cnpj_publico import coletar_cnpjs_publicos, enriquecer_ofertas_com_cnpj_publico
 from .cvm import CVMCollector
+from .cvm_fii_cadastro import coletar_cadastro_fii_por_nomes, enriquecer_ofertas_com_cadastro_fii
 from .cvm_oferta import coletar_ofertas_cvm
 from .cvm_sre import CVMSRECollector
-from .demo import coletar_demo_fii
 from .fii_indicadores import (
     carregar_indicadores_fii,
     coletar_indicadores_fii_fontes_oficiais,
@@ -26,26 +27,29 @@ from .fii_indicadores import (
 )
 from .jina_scraper import JinaScraper
 from .platforms import PlatformCollector
+from .rating_agencies import RatingAgencyCollector
+from .ri_empresas import RICollector
+from .securitizadoras import SecuritizadoraCollector
+from .source_catalog import source_category, source_rank
 
 logger = logging.getLogger(__name__)
 
 # Prioridade de fonte para deduplicação (menor = mais confiável)
 PRIORIDADE_FONTE = {
-    "anbima":      1,
-    "cvm":         2,
-    "cvm_oferta":  2,
-    "cvm_resolucao160": 2,
-    "cvm_sre":         1,
-    "btg_api":     3,
-    "xp_api":      3,
-    "genial_api":  3,
-    "btg_html":    4,
-    "xp_html":     4,
-    "genial_html": 4,
-    "btg_jina":    3,
-    "xp_jina":     3,
-    "genial_jina": 3,
-    "whatsapp":    5,
+    "anbima": source_rank("anbima"),
+    "cvm": source_rank("cvm"),
+    "cvm_oferta": source_rank("cvm_oferta"),
+    "cvm_resolucao160": source_rank("cvm_resolucao160"),
+    "cvm_sre": source_rank("cvm_sre"),
+    "btg_api": 100,
+    "xp_api": 100,
+    "genial_api": 100,
+    "btg_html": 120,
+    "xp_html": 120,
+    "genial_html": 120,
+    "btg_jina": source_rank("btg_jina"),
+    "xp_jina": source_rank("xp_jina"),
+    "genial_jina": source_rank("genial_jina"),
 }
 
 
@@ -62,13 +66,16 @@ class CollectionPipeline:
         self.cvm_sre   = CVMSRECollector()
         self.platforms = PlatformCollector()
         self.jina = JinaScraper()
+        self.securitizadoras = SecuritizadoraCollector()
+        self.ri = RICollector()
+        self.ratings = RatingAgencyCollector()
+        self.last_expansion_report: Dict = {}
 
     async def run(
         self,
         data_inicio: date = None,
         data_fim: date = None,
         baixar_pdfs: bool = True,
-        demo: bool = False,
     ) -> Tuple[List[RawOffer], List[RawDocument], Dict]:
         """
         Executa pipeline completo de coleta em paralelo.
@@ -82,10 +89,6 @@ class CollectionPipeline:
             data_inicio = date.today() - timedelta(days=settings.DATE_LOOKBACK_DAYS)
         if not data_fim:
             data_fim = date.today()
-
-        if demo:
-            logger.info("[Pipeline] Modo demo FII ativo — sem chamadas externas")
-            return coletar_demo_fii()
 
         if not eh_dia_util(data_fim):
             logger.info(f"[Pipeline] {data_fim} nao eh dia util — coleta pode ser limitada")
@@ -105,11 +108,12 @@ class CollectionPipeline:
             self._run_cvm_sre(data_inicio),
             self._run_platforms(),
             self._run_jina(),
+            self._run_complementares(),
             self._run_macro(data_inicio, data_fim),
             return_exceptions=True,
         )
 
-        fontes = ["anbima", "cvm_ipe", "cvm_oferta", "cvm_sre", "platforms", "jina", "macro"]
+        fontes = ["anbima", "cvm_ipe", "cvm_oferta", "cvm_sre", "platforms", "jina", "complementares", "macro"]
 
         # ---------------------------------------------------------- #
         # Consolidação                                                 #
@@ -132,6 +136,8 @@ class CollectionPipeline:
                 todas_ofertas.extend(ofertas)
                 todos_docs.extend(docs)
 
+        self.last_expansion_report = self._relatorio_expansao(todas_ofertas, todos_docs, erros)
+
         # ---------------------------------------------------------- #
         # Download de PDFs (sequential com semaphore para não sobrecarregar)
         # ---------------------------------------------------------- #
@@ -147,6 +153,8 @@ class CollectionPipeline:
         todas_ofertas = self._deduplicar(todas_ofertas)
 
         todas_ofertas = self._normalizar_produtos(todas_ofertas)
+        todas_ofertas = await self._enriquecer_cadastro_fii(todas_ofertas)
+        todas_ofertas = await self._enriquecer_cnpj_publico(todas_ofertas)
         todas_ofertas = await self._enriquecer_fiis(todas_ofertas)
 
         logger.info(
@@ -185,6 +193,25 @@ class CollectionPipeline:
     async def _run_jina(self):
         return await self.jina.collect_all()
 
+    async def _run_complementares(self):
+        resultados = await asyncio.gather(
+            self.securitizadoras.collect(),
+            self.ri.collect(),
+            self.ratings.collect(),
+            return_exceptions=True,
+        )
+        ofertas: List[RawOffer] = []
+        docs: List[RawDocument] = []
+        for nome, resultado in zip(["securitizadoras", "ri_empresas", "rating_agencies"], resultados):
+            if isinstance(resultado, Exception):
+                logger.warning("[Complementar/%s] Falha: %s", nome, resultado)
+                continue
+            if nome == "securitizadoras":
+                ofertas.extend(self._ofertas_securitizadoras(resultado))
+            else:
+                logger.info("[Complementar/%s] %s evidencias candidatas nao materializadas", nome, len(resultado))
+        return ofertas, docs
+
     async def _run_macro(self, data_inicio: date, data_fim: date):
         return await self.bcb.collect_macro(
             data_inicio=data_inicio,
@@ -214,8 +241,8 @@ class CollectionPipeline:
                 com_codigo[codigo] = oferta
             else:
                 # Mantém a oferta da fonte mais confiável
-                p_nova   = PRIORIDADE_FONTE.get(oferta["fonte"], 99)
-                p_atual  = PRIORIDADE_FONTE.get(com_codigo[codigo]["fonte"], 99)
+                p_nova   = source_rank(oferta["fonte"])
+                p_atual  = source_rank(com_codigo[codigo]["fonte"])
                 if p_nova < p_atual:
                     com_codigo[codigo] = oferta
 
@@ -226,6 +253,62 @@ class CollectionPipeline:
             f"({len(com_codigo)} com ISIN, {len(sem_codigo)} sem ISIN)"
         )
         return resultado
+
+    @staticmethod
+    def _ofertas_securitizadoras(candidatas: List[Dict[str, object]]) -> List[RawOffer]:
+        ofertas = []
+        for item in candidatas:
+            produto = _normalizar_produto_central(str(item.get("produto") or ""))
+            if produto not in {"cri", "cra", "debenture", "fii", "fip"}:
+                continue
+            evidencia = (item.get("metadata") or {}).get("texto") if isinstance(item.get("metadata"), dict) else ""
+            if not evidencia or not (item.get("emissor") or item.get("taxa_raw") or item.get("indexador")):
+                continue
+            fonte = str(item.get("fonte") or "securitizadoras")
+            metadata = dict(item.get("metadata") or {})
+            metadata.update(
+                {
+                    "categoria_fonte": source_category(fonte),
+                    "source_rank": source_rank(fonte),
+                    "evidencia_publica": evidencia,
+                    "materializacao": "fonte_complementar_publica",
+                }
+            )
+            ofertas.append(
+                RawOffer(
+                    fonte=fonte,
+                    produto=produto,
+                    emissor=str(item.get("emissor") or ""),
+                    indexador=str(item.get("indexador") or "").upper().replace("+", ""),
+                    taxa_raw=str(item.get("taxa_raw") or ""),
+                    data_coleta=item.get("data_coleta"),
+                    url_origem=str(metadata.get("url") or ""),
+                    metadata=metadata,
+                )
+            )
+        return ofertas
+
+    @staticmethod
+    def _relatorio_expansao(ofertas: List[RawOffer], docs: List[RawDocument], erros: List[str]) -> Dict:
+        por_fonte: Dict[str, int] = {}
+        por_categoria: Dict[str, int] = {}
+        campos_por_fonte: Dict[str, Dict[str, int]] = {}
+        for oferta in ofertas:
+            fonte = str(oferta.fonte or "desconhecida")
+            por_fonte[fonte] = por_fonte.get(fonte, 0) + 1
+            categoria = source_category(fonte)
+            por_categoria[categoria] = por_categoria.get(categoria, 0) + 1
+            campos = campos_por_fonte.setdefault(fonte, {})
+            for campo in ["emissor", "produto", "indexador", "taxa_raw", "vencimento", "rating", "coordenador", "volume_mm"]:
+                if getattr(oferta, campo, None) not in (None, "", [], {}):
+                    campos[campo] = campos.get(campo, 0) + 1
+        return {
+            "ofertas_por_fonte": dict(sorted(por_fonte.items())),
+            "ofertas_por_categoria": dict(sorted(por_categoria.items())),
+            "campos_preenchidos_por_fonte": campos_por_fonte,
+            "documentos_coletados": len(docs),
+            "fontes_com_erro": erros,
+        }
 
     # ------------------------------------------------------------------ #
     # Coleta de curvas ANBIMA (chamada separada para normalização)        #
@@ -238,12 +321,47 @@ class CollectionPipeline:
         return ofertas
 
     @staticmethod
+    async def _enriquecer_cadastro_fii(ofertas: List[RawOffer]) -> List[RawOffer]:
+        nomes = [
+            o.emissor
+            for o in ofertas
+            if str(o.produto or "").lower() in {"fii", "cotas_de_fii"} and o.emissor
+        ]
+        if not nomes:
+            return ofertas
+        try:
+            cadastros = await coletar_cadastro_fii_por_nomes(nomes)
+        except Exception as e:
+            logger.warning("[Pipeline] Cadastro CVM FII indisponivel: %s", e)
+            return ofertas
+        if not cadastros:
+            return ofertas
+        logger.info("[Pipeline] Enriquecendo FIIs com %s cadastros CVM", len(cadastros))
+        return enriquecer_ofertas_com_cadastro_fii(ofertas, cadastros)
+
+    @staticmethod
+    async def _enriquecer_cnpj_publico(ofertas: List[RawOffer]) -> List[RawOffer]:
+        cnpjs = [
+            (o.metadata or {}).get("cnpj") or (o.metadata or {}).get("cnpj_emissor") or (o.metadata or {}).get("cnpj_fundo")
+            for o in ofertas
+        ]
+        try:
+            cadastros = await coletar_cnpjs_publicos(cnpjs)
+        except Exception as e:
+            logger.warning("[Pipeline] Cadastro publico CNPJ indisponivel: %s", e)
+            return ofertas
+        if not cadastros:
+            return ofertas
+        logger.info("[Pipeline] Enriquecendo ofertas com %s CNPJs publicos", len(cadastros))
+        return enriquecer_ofertas_com_cnpj_publico(ofertas, cadastros)
+
+    @staticmethod
     async def _enriquecer_fiis(ofertas: List[RawOffer]) -> List[RawOffer]:
         indicadores = {}
         tickers = [
-            str((o.metadata or {}).get("ticker") or o.codigo or o.emissor or "")
+            str((o.metadata or {}).get("ticker") or "")
             for o in ofertas
-            if str(o.produto or "").lower() == "fii" or (o.metadata or {}).get("ticker") or o.codigo
+            if (o.metadata or {}).get("ticker")
         ]
         try:
             indicadores.update(
@@ -255,12 +373,12 @@ class CollectionPipeline:
             logger.warning("[Pipeline] Fontes oficiais FII indisponiveis: %s", e)
 
         if not settings.FII_INDICADORES_PATH:
-            return enriquecer_ofertas_fii(ofertas, indicadores) if indicadores else ofertas
+            return enriquecer_ofertas_fii(ofertas, indicadores)
 
         for ticker, indicador_local in carregar_indicadores_fii(settings.FII_INDICADORES_PATH).items():
             indicadores[ticker] = mesclar_indicadores_fii(indicador_local, indicadores.get(ticker))
         if not indicadores:
-            return ofertas
+            return enriquecer_ofertas_fii(ofertas, indicadores)
 
         logger.info("[Pipeline] Enriquecendo FIIs com %s indicadores", len(indicadores))
         return enriquecer_ofertas_fii(ofertas, indicadores)

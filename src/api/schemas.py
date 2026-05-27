@@ -49,6 +49,11 @@ class OfertaResponse(BaseModel):
     preco_tela: Optional[float] = None
     liquidez_diaria_mm: Optional[float] = None
     desconto_premio_tela_pct: Optional[float] = None
+    campos_derivados: Optional[Any] = None
+    formulas: Optional[Any] = None
+    insumos_derivados: Optional[Any] = None
+    conflitos: Optional[Any] = None
+    percentual_campos_derivados: Optional[float] = None
 
 
 class Oferta360Response(OfertaResponse):

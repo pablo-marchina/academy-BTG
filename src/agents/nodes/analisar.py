@@ -5,6 +5,7 @@ from collections import Counter
 
 from ...analytics import normalizacao
 from ...analytics.clustering import clusterizar_ofertas
+from ...analytics.derivados import derivar_oferta_dict
 from ...analytics.score import calcular_score
 from ..state import PipelineState
 
@@ -34,8 +35,8 @@ def node_analisar(state: PipelineState) -> PipelineState:
     curvas = dict(state.get("curvas", {}))
     if not curvas.get("di_pre") and macro.get("curva_di"):
         curvas["di_pre"] = macro["curva_di"]
-    if not curvas.get("ntnb") and macro.get("curva_di") and isinstance(macro["curva_di"], dict):
-        curvas["ntnb"] = {k: v * 0.8 for k, v in macro["curva_di"].items()}
+    if not curvas.get("ntnb"):
+        logger.warning("[Analista] Curva NTN-B ausente; spreads IPCA/NTN-B nao serao estimados.")
 
     if not ofertas:
         logger.info("[Analista] Nenhuma oferta para analisar")
@@ -49,15 +50,14 @@ def node_analisar(state: PipelineState) -> PipelineState:
         emissor = o.get("emissor", "") or ""
         if emissor in issuer_pts:
             o["issuer_presenca_pts"] = issuer_pts[emissor]
+        o = derivar_oferta_dict(o, macro)
         norm = normalizacao.normalizar_oferta(o, curvas)
-        normalizadas.append({**o, **norm})
-        score = calcular_score(o, norm, macro)
+        enriquecida = derivar_oferta_dict({**o, **norm}, macro)
+        normalizadas.append(enriquecida)
+        score = calcular_score(enriquecida, norm, macro)
         scores.append(score)
 
-    if state.get("demo"):
-        clusterizadas = [dict(o, cluster=-1) for o in normalizadas]
-    else:
-        clusterizadas = clusterizar_ofertas(normalizadas, eps=0.6, min_samples=2)
+    clusterizadas = clusterizar_ofertas(normalizadas, eps=0.6, min_samples=2)
 
     state["ofertas_normalizadas"] = clusterizadas
     state["analise"]["scores"] = scores

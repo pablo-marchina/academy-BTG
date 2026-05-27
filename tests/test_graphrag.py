@@ -18,3 +18,13 @@ class TestGraphRAG:
 
         coordenadores = g.coordenadores_do_emissor("EMPRESA_INEXISTENTE_XYZ")
         assert coordenadores == []
+
+    def test_invalidar_forca_recarga_limpa_cache(self):
+        g = GraphRAG()
+        g._carregado = True
+        g._grafo["emissores"]["EMISSOR ANTIGO"]
+
+        g.invalidar()
+
+        assert g._carregado is False
+        assert "EMISSOR ANTIGO" not in g._grafo["emissores"]

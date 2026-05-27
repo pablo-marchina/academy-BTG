@@ -11,27 +11,38 @@ from io import StringIO
 from pathlib import Path
 from typing import Iterable
 
+from src.config import settings
+
 from ..models.raw import RawOffer
 
 logger = logging.getLogger(__name__)
 
-B3_FIIS_LISTADOS_URL = "https://sistemaswebb3-listados.b3.com.br/fundsListedPage/FII"
-CVM_FII_INFORME_MENSAL_DATASET = "https://dados.cvm.gov.br/dataset/fii-doc-inf_mensal"
-CVM_FIE_MEDIDAS_DATASET = "https://dados.cvm.gov.br/dataset/fie-medidas"
-CVM_ADM_FII_CADASTRO_DATASET = "https://dados.cvm.gov.br/dataset/adm_fii-cad"
-CVM_PACKAGE_SHOW_URL = "https://dados.cvm.gov.br/api/3/action/package_show"
-FUNDAMENTUS_FII_DETALHES_URL = "https://www.fundamentus.com.br/detalhes.php"
+B3_FIIS_LISTADOS_URL = settings.b3_fii_list_url
+CVM_PACKAGE_SHOW_URL = settings.CVM_CKAN_API_URL
+FUNDAMENTUS_FII_DETALHES_URL = settings.fundamentus_detalhes_url
+FUNDAMENTUS_FII_RESULTADO_URL = settings.fundamentus_resultado_url
 
 
 @dataclass(frozen=True)
 class IndicadorFII:
     ticker: str
+    nome: str | None = None
     segmento_fii: str | None = None
     patrimonio_mm: float | None = None
     dividend_yield: float | None = None
     p_vp: float | None = None
     liquidez_diaria_mm: float | None = None
     preco_tela: float | None = None
+    tipo_gestao: str | None = None
+    prazo_duracao: str | None = None
+    condominio: str | None = None
+    publico_alvo: str | None = None
+    cnpj_fundo: str | None = None
+    cnpj_administrador: str | None = None
+    resultado_gerencial: float | None = None
+    rentabilidade_periodo: float | None = None
+    valor_patrimonial: float | None = None
+    data_competencia: str | None = None
     fonte: str = "local"
     fontes: dict[str, str] | None = None
 
@@ -82,8 +93,9 @@ def carregar_indicadores_fii(caminho: str | Path) -> dict[str, IndicadorFII]:
 async def coletar_indicadores_fii_fontes_oficiais(
     tickers: Iterable[str] | None = None,
     *,
-    timeout: float = 20.0,
+    timeout: float | None = None,
 ) -> dict[str, IndicadorFII]:
+    timeout = timeout or settings.FUNDAMENTUS_TIMEOUT
     """Coleta fontes reais e preserva a origem por campo."""
     import httpx
 
@@ -107,7 +119,7 @@ async def coletar_indicadores_fii_fontes_oficiais(
         except Exception as e:
             logger.warning("[FII] Falha ao coletar lista B3: %s", e)
 
-        for dataset_id in ("fie-medidas", "fii-doc-inf_mensal", "adm_fii-cad"):
+        for dataset_id in (settings.CVM_FIE_MEDIDAS_DATASET, settings.CVM_FII_INF_MENSAL_DATASET, settings.CVM_ADM_FII_CAD_DATASET):
             try:
                 recursos = await _cvm_recursos_dataset(client, dataset_id)
                 recurso_url = _ultimo_recurso_tabular(recursos)
@@ -127,16 +139,20 @@ async def coletar_indicadores_fii_fontes_oficiais(
             except Exception as e:
                 logger.warning("[FII] Falha ao coletar CVM %s: %s", dataset_id, e)
 
+        try:
+            fundamentus_lista = await _coletar_fundamentus_lista(client)
+            for ticker, indicador in fundamentus_lista.items():
+                indicadores[ticker] = _merge_indicador(indicadores.get(ticker), indicador)
+        except Exception as e:
+            logger.warning("[FII] Falha ao coletar lista Fundamentus: %s", e)
+
         if tickers_normalizados:
             try:
                 fundamentus = await _coletar_fundamentus_indicadores(client, tickers_normalizados)
                 for ticker, indicador in fundamentus.items():
-                    indicadores[ticker] = _merge_indicador(
-                        indicadores.get(ticker),
-                        indicador,
-                    )
+                    indicadores[ticker] = _merge_indicador(indicadores.get(ticker), indicador)
             except Exception as e:
-                logger.warning("[FII] Falha ao coletar Fundamentus: %s", e)
+                logger.warning("[FII] Falha ao coletar detalhes Fundamentus: %s", e)
 
     return indicadores
 
@@ -192,14 +208,93 @@ def parse_fundamentus_fii(html: str, ticker: str) -> IndicadorFII | None:
     )
 
 
+def parse_fundamentus_fii_resultado(html: str) -> dict[str, IndicadorFII]:
+    parser = _TabelaHTMLParser()
+    parser.feed(html)
+    linhas = parser.linhas
+    if not linhas:
+        return {}
+    cabecalho_idx = _achar_cabecalho(linhas)
+    if cabecalho_idx is None:
+        return {}
+    cabecalho = [_normalizar_coluna(c) for c in linhas[cabecalho_idx]]
+    resultado: dict[str, IndicadorFII] = {}
+    for linha in linhas[cabecalho_idx + 1:]:
+        valores = {cabecalho[i]: linha[i] for i in range(min(len(cabecalho), len(linha)))}
+        ticker = _normalizar_ticker(_get_col(valores, "papel", "ticker", "codigo"))
+        if not ticker:
+            continue
+        nome = _get_col(valores, "nome", "denominacao", "denominacao_social", "fundo", "fund_name", "nome_fundo")
+        segmento = _get_col(valores, "segmento")
+        patrimonio_mm = _parse_monetario_mm(_get_col(valores, "patrim_liq", "patrimonio_liquido", "valor_de_mercado"))
+        dividend_yield = _parse_percentual(_get_col(valores, "dividend_yield", "div_yield"))
+        p_vp = _parse_decimal(_get_col(valores, "p_vp", "p/vp"))
+        liquidez_diaria_mm = _parse_monetario_mm(_get_col(valores, "liquidez"))
+        preco_tela = _parse_decimal(_get_col(valores, "cotacao"))
+        tipo_gestao = _get_col(valores, "tipo_gestao")
+        prazo_duracao = _get_col(valores, "prazo")
+        publico_alvo = _get_col(valores, "publico_alvo")
+        fonte = "fundamentus:fii_resultado"
+        resultado[ticker] = IndicadorFII(
+            ticker=ticker,
+            nome=nome,
+            segmento_fii=segmento,
+            patrimonio_mm=patrimonio_mm,
+            dividend_yield=dividend_yield,
+            p_vp=p_vp,
+            liquidez_diaria_mm=liquidez_diaria_mm,
+            preco_tela=preco_tela,
+            tipo_gestao=tipo_gestao,
+            prazo_duracao=prazo_duracao,
+            publico_alvo=publico_alvo,
+            fonte=fonte,
+            fontes=_fontes_campos(
+                fonte,
+                segmento_fii=segmento,
+                patrimonio_mm=patrimonio_mm,
+                dividend_yield=dividend_yield,
+                p_vp=p_vp,
+                liquidez_diaria_mm=liquidez_diaria_mm,
+                preco_tela=preco_tela,
+            ),
+        )
+    return resultado
+
+
+def _normalizar_texto(valor: str | None) -> str:
+    return re.sub(r"\s+", " ", str(valor or "").strip().upper())
+
+
 def enriquecer_ofertas_fii(
     ofertas: Iterable[RawOffer],
     indicadores: dict[str, IndicadorFII],
 ) -> list[RawOffer]:
+    nome_para_ticker: dict[str, str] = {}
+    for ticker, ind in indicadores.items():
+        nome = ind.nome
+        if nome:
+            chave = _normalizar_texto(nome)
+            if chave:
+                nome_para_ticker[chave] = ticker
+
     enriquecidas = []
     for oferta in ofertas:
         metadata = dict(oferta.metadata or {})
         ticker = _ticker_da_oferta(oferta, metadata)
+
+        if not ticker and nome_para_ticker:
+            emissor = _normalizar_texto(oferta.emissor)
+            if emissor:
+                match = nome_para_ticker.get(emissor)
+                if not match:
+                    for nome_chave, tk in nome_para_ticker.items():
+                        if emissor in nome_chave or nome_chave in emissor:
+                            match = tk
+                            break
+                if match:
+                    ticker = match
+                    metadata["ticker"] = ticker
+
         indicador = indicadores.get(ticker)
         if indicador and _is_fii(oferta, metadata):
             metadata.setdefault("ticker", indicador.ticker)
@@ -209,11 +304,27 @@ def enriquecer_ofertas_fii(
             _setdefault(metadata, "p_vp", indicador.p_vp)
             _setdefault(metadata, "liquidez_diaria_mm", indicador.liquidez_diaria_mm)
             _setdefault(metadata, "preco_tela", indicador.preco_tela)
+            _setdefault(metadata, "tipo_gestao", indicador.tipo_gestao)
+            _setdefault(metadata, "prazo_duracao", indicador.prazo_duracao)
+            _setdefault(metadata, "condominio", indicador.condominio)
+            _setdefault(metadata, "publico_alvo", indicador.publico_alvo)
+            _setdefault(metadata, "cnpj_fundo", indicador.cnpj_fundo)
+            _setdefault(metadata, "cnpj_administrador", indicador.cnpj_administrador)
+            _setdefault(metadata, "resultado_gerencial", indicador.resultado_gerencial)
+            _setdefault(metadata, "rentabilidade_periodo", indicador.rentabilidade_periodo)
+            _setdefault(metadata, "valor_patrimonial", indicador.valor_patrimonial)
+            _setdefault(metadata, "data_competencia", indicador.data_competencia)
             metadata.setdefault("fonte_indicadores_fii", indicador.fonte)
             if indicador.fontes:
                 fontes = dict(metadata.get("fontes_indicadores_fii") or {})
                 fontes.update(indicador.fontes)
                 metadata["fontes_indicadores_fii"] = fontes
+            oferta.metadata = metadata
+        elif _is_fii(oferta, metadata) and not ticker:
+            lacunas = dict(metadata.get("lacuna_motivos") or {})
+            for campo in ["ticker", "dividend_yield", "p_vp", "patrimonio_mm", "preco_tela"]:
+                lacunas.setdefault(campo, "ticker nao observado em documento oficial ou B3")
+            metadata["lacuna_motivos"] = lacunas
             oferta.metadata = metadata
         enriquecidas.append(oferta)
     return enriquecidas
@@ -251,6 +362,8 @@ def _parse_linhas(linhas: list[list[str]], fonte: str = "local") -> dict[str, In
         )
         if not ticker:
             continue
+        nome = _get_col(valores, "nome", "denominacao", "denominacao_social", "fundo",
+                         "fund_name", "nm_fundo", "fundos", "nome_fundo")
         segmento_fii = _get_col(valores, "segmento", "setor", "segmento_fii", "segmento_atuacao")
         patrimonio_mm = _parse_monetario_mm(
             _get_col(
@@ -271,15 +384,36 @@ def _parse_linhas(linhas: list[list[str]], fonte: str = "local") -> dict[str, In
             _get_col(valores, "liquidez", "liquidez_diaria", "volume_medio", "average_volume")
         )
         preco_tela = _parse_decimal(_get_col(valores, "preco", "preco_atual", "cotacao", "price"))
+        tipo_gestao = _get_col(valores, "tipo_gestao", "tipo_gestão", "tipo_gest", "gestao", "gestão")
+        prazo_duracao = _get_col(valores, "prazo_duracao", "prazo", "prazo_de_duracao", "duracao")
+        condominio = _get_col(valores, "condominio", "tipo_condominio", "cond")
+        publico_alvo = _get_col(valores, "publico_alvo", "público_alvo", "publico_alvo_investidor")
+        cnpj_fundo = _get_col(valores, "cnpj_fundo", "cnpj", "cnpj_do_fundo", "cpf_cnpj_fundo")
+        cnpj_administrador = _get_col(valores, "cnpj_administrador", "cnpj_admin", "cnpj_do_administrador")
+        resultado_gerencial = _parse_decimal(_get_col(valores, "resultado_gerencial", "resultado_do_periodo"))
+        rentabilidade_periodo = _parse_percentual(_get_col(valores, "rentabilidade_periodo", "rentabilidade"))
+        valor_patrimonial = _parse_decimal(_get_col(valores, "valor_patrimonial", "vl_patrimonio", "valor_patrimonio_liquido"))
+        data_competencia = _get_col(valores, "data_competencia", "data_referencia", "dt_compet", "dt_ref", "data_base")
         fonte_linha = _get_col(valores, "fonte", "source") or fonte
         resultado[ticker] = IndicadorFII(
             ticker=ticker,
+            nome=nome,
             segmento_fii=segmento_fii,
             patrimonio_mm=patrimonio_mm,
             dividend_yield=dividend_yield,
             p_vp=p_vp,
             liquidez_diaria_mm=liquidez_diaria_mm,
             preco_tela=preco_tela,
+            tipo_gestao=tipo_gestao,
+            prazo_duracao=prazo_duracao,
+            condominio=condominio,
+            publico_alvo=publico_alvo,
+            cnpj_fundo=cnpj_fundo,
+            cnpj_administrador=cnpj_administrador,
+            resultado_gerencial=resultado_gerencial,
+            rentabilidade_periodo=rentabilidade_periodo,
+            valor_patrimonial=valor_patrimonial,
+            data_competencia=data_competencia,
             fonte=fonte_linha,
             fontes=_fontes_campos(
                 fonte_linha,
@@ -289,6 +423,15 @@ def _parse_linhas(linhas: list[list[str]], fonte: str = "local") -> dict[str, In
                 p_vp=p_vp,
                 liquidez_diaria_mm=liquidez_diaria_mm,
                 preco_tela=preco_tela,
+                tipo_gestao=tipo_gestao,
+                prazo_duracao=prazo_duracao,
+                condominio=condominio,
+                publico_alvo=publico_alvo,
+                cnpj_fundo=cnpj_fundo,
+                resultado_gerencial=resultado_gerencial,
+                rentabilidade_periodo=rentabilidade_periodo,
+                valor_patrimonial=valor_patrimonial,
+                data_competencia=data_competencia,
             ),
         )
 
@@ -397,11 +540,12 @@ def _parse_float(valor) -> float | None:
 
 
 def _is_fii(oferta: RawOffer, metadata: dict) -> bool:
-    return str(oferta.produto or "").lower() == "fii" or bool(_ticker_da_oferta(oferta, metadata))
+    produto = str(oferta.produto or "").lower()
+    return produto in {"fii", "cotas_de_fii", "cotas de fundo de investimento imobiliario"}
 
 
 def _ticker_da_oferta(oferta: RawOffer, metadata: dict) -> str:
-    return _normalizar_ticker(metadata.get("ticker") or oferta.codigo or oferta.emissor)
+    return _normalizar_ticker(metadata.get("ticker"))
 
 
 def _setdefault(metadata: dict, chave: str, valor) -> None:
@@ -422,7 +566,7 @@ def _ultimo_recurso_tabular(recursos: list[dict]) -> str | None:
     tabulares = [
         r
         for r in recursos
-        if str(r.get("format", "")).upper() in {"CSV", "ZIP"} and r.get("url")
+        if str(r.get("format", "")).upper() in settings.FII_RESOURCE_FORMATS and r.get("url")
     ]
     if not tabulares:
         return None
@@ -460,6 +604,16 @@ async def _coletar_fundamentus_indicadores(client, tickers: list[str]) -> dict[s
     return resultado
 
 
+async def _coletar_fundamentus_lista(client) -> dict[str, IndicadorFII]:
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "Accept": "text/html,application/xhtml+xml",
+    }
+    resp = await client.get(FUNDAMENTUS_FII_RESULTADO_URL, headers=headers)
+    resp.raise_for_status()
+    return parse_fundamentus_fii_resultado(resp.text)
+
+
 def _merge_indicador(atual: IndicadorFII | None, novo: IndicadorFII) -> IndicadorFII:
     if atual is None:
         return novo
@@ -467,6 +621,7 @@ def _merge_indicador(atual: IndicadorFII | None, novo: IndicadorFII) -> Indicado
     fontes.update(novo.fontes or {})
     return IndicadorFII(
         ticker=novo.ticker or atual.ticker,
+        nome=novo.nome or atual.nome,
         segmento_fii=novo.segmento_fii or atual.segmento_fii,
         patrimonio_mm=novo.patrimonio_mm if novo.patrimonio_mm is not None else atual.patrimonio_mm,
         dividend_yield=novo.dividend_yield if novo.dividend_yield is not None else atual.dividend_yield,
@@ -475,10 +630,21 @@ def _merge_indicador(atual: IndicadorFII | None, novo: IndicadorFII) -> Indicado
             novo.liquidez_diaria_mm if novo.liquidez_diaria_mm is not None else atual.liquidez_diaria_mm
         ),
         preco_tela=novo.preco_tela if novo.preco_tela is not None else atual.preco_tela,
+        tipo_gestao=novo.tipo_gestao or atual.tipo_gestao,
+        prazo_duracao=novo.prazo_duracao or atual.prazo_duracao,
+        condominio=novo.condominio or atual.condominio,
+        publico_alvo=novo.publico_alvo or atual.publico_alvo,
+        cnpj_fundo=novo.cnpj_fundo or atual.cnpj_fundo,
+        cnpj_administrador=novo.cnpj_administrador or atual.cnpj_administrador,
+        resultado_gerencial=novo.resultado_gerencial if novo.resultado_gerencial is not None else atual.resultado_gerencial,
+        rentabilidade_periodo=novo.rentabilidade_periodo if novo.rentabilidade_periodo is not None else atual.rentabilidade_periodo,
+        valor_patrimonial=novo.valor_patrimonial if novo.valor_patrimonial is not None else atual.valor_patrimonial,
+        data_competencia=novo.data_competencia or atual.data_competencia,
         fonte=novo.fonte if novo.fonte != "local" else atual.fonte,
         fontes=fontes,
     )
 
 
+# _normalizar_texto movido para antes de _fontes_campos
 def _fontes_campos(fonte: str, **campos) -> dict[str, str]:
     return {campo: fonte for campo, valor in campos.items() if valor is not None}

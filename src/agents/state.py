@@ -8,7 +8,6 @@ class PipelineState(TypedDict):
     data_inicio: date
     data_fim: date
     baixar_pdfs: bool
-    demo: bool
     erros: List[str]
 
     ofertas: List[Dict[str, Any]]
@@ -17,6 +16,7 @@ class PipelineState(TypedDict):
     ofertas_normalizadas: List[Dict[str, Any]]
     macro: Dict[str, Any]
     curvas: Dict[str, Any]
+    relatorio_expansao: Dict[str, Any]
 
     analise: Dict[str, Any]
 

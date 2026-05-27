@@ -32,19 +32,72 @@ class ProspectoEssencial(BaseModel):
     vencimento: Optional[str] = None
     prazo_meses: Optional[str] = None
     rating: Optional[str] = None
+    rating_agencia: Optional[str] = None
     garantia: Optional[str] = ""
+    lastro: Optional[str] = ""
     coordenador: Optional[str] = None
+    ticker: Optional[str] = None
     volume_mm: Optional[str] = None
     isin: Optional[str] = None
+    publico_alvo: Optional[str] = None
+    cronograma: Optional[str] = None
+    inicio_reserva: Optional[str] = None
+    fim_reserva: Optional[str] = None
+    liquidacao: Optional[str] = None
+    preco_oferta: Optional[str] = None
+    valor_total: Optional[str] = None
+    valor_nominal: Optional[str] = None
+    quantidade_total: Optional[str] = None
+    patrimonio_liquido: Optional[str] = None
+    numero_cotas: Optional[str] = None
+    valor_patrimonial_por_cota: Optional[str] = None
+    administrador: Optional[str] = None
+    gestor: Optional[str] = None
+    custodiante: Optional[str] = None
+    escriturador: Optional[str] = None
+    destinacao_recursos: Optional[str] = None
+    subordinacao: Optional[str] = None
     isento_ir: Optional[str] = None
     confidence_score: Optional[str] = None
 
     model_config = {"extra": "ignore"}
 
 
-CAMPOS_NUMERICOS = {"spread_bps", "prazo_meses", "volume_mm", "confidence_score"}
-CAMPOS_EXATOS = {"isin", "produto", "indexador", "isento_ir"}
-CAMPOS_SEMANTICOS = {"emissor", "coordenador", "garantia", "taxa_raw", "rating", "vencimento"}
+CAMPOS_NUMERICOS = {
+    "spread_bps",
+    "prazo_meses",
+    "volume_mm",
+    "preco_oferta",
+    "valor_total",
+    "valor_nominal",
+    "quantidade_total",
+    "patrimonio_liquido",
+    "numero_cotas",
+    "valor_patrimonial_por_cota",
+    "confidence_score",
+}
+CAMPOS_EXATOS = {"isin", "produto", "indexador", "isento_ir", "ticker"}
+CAMPOS_SEMANTICOS = {
+    "emissor",
+    "coordenador",
+    "garantia",
+    "taxa_raw",
+    "rating",
+    "rating_agencia",
+    "lastro",
+    "vencimento",
+    "publico_alvo",
+    "cronograma",
+    "administrador",
+    "gestor",
+    "custodiante",
+    "escriturador",
+    "inicio_reserva",
+    "fim_reserva",
+    "liquidacao",
+    "destinacao_recursos",
+    "subordinacao",
+}
 
 
 def validar_campo(nome: str, valor) -> tuple[bool, str]:

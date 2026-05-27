@@ -1,12 +1,13 @@
 """Testes para o pipeline de coleta."""
 import asyncio
 import os
+
 import pytest
 
 
 class TestDeduplicacao:
     def test_dedup_mantem_melhor_fonte(self):
-        from src.collectors.pipeline import CollectionPipeline, PRIORIDADE_FONTE
+        from src.collectors.pipeline import PRIORIDADE_FONTE, CollectionPipeline
         from src.models.raw import RawOffer
         p = CollectionPipeline()
         ofertas = [
@@ -46,34 +47,62 @@ class TestDeduplicacao:
         assert PRIORIDADE_FONTE["anbima"] < PRIORIDADE_FONTE["cvm"]
         assert PRIORIDADE_FONTE["cvm"] < PRIORIDADE_FONTE["btg_api"]
 
+    def test_resumo_fontes_contabiliza_origem_dos_campos(self):
+        from src.agents.gestor import _resumo_fontes
+
+        resumo = _resumo_fontes([
+            {
+                "fonte": "cvm_sre",
+                "metadata": {
+                    "fontes_indicadores_fii": {
+                        "dividend_yield": "fundamentus:fii",
+                        "p_vp": "fundamentus:fii",
+                    }
+                },
+            },
+            {"fonte": "anbima", "metadata": {}},
+        ])
+
+        assert resumo["ofertas_por_fonte"] == {"anbima": 1, "cvm_sre": 1}
+        assert resumo["campos_por_fonte"] == {"fundamentus:fii": 2}
+        assert resumo["ofertas_com_fontes_campo"] == 1
+
+    def test_analisar_nao_cria_curva_ntnb_sintetica(self, monkeypatch):
+        from src.agents.nodes import analisar
+
+        curvas_recebidas = {}
+
+        def fake_normalizar_oferta(_oferta, curvas):
+            curvas_recebidas.update(curvas)
+            return {"spread_bps": None, "taxa_observada": False}
+
+        monkeypatch.setattr(analisar.normalizacao, "normalizar_oferta", fake_normalizar_oferta)
+        monkeypatch.setattr(analisar, "derivar_oferta_dict", lambda oferta, _macro: oferta)
+        monkeypatch.setattr(analisar, "calcular_score", lambda *_args, **_kwargs: {"score_total": 0})
+        monkeypatch.setattr(analisar, "clusterizar_ofertas", lambda ofertas, **_kwargs: ofertas)
+
+        state = {
+            "ofertas": [{"produto": "debenture", "indexador": "IPCA", "taxa_raw": "IPCA+6%"}],
+            "macro": {"curva_di": {12: 14.0}},
+            "curvas": {},
+            "analise": {},
+        }
+
+        analisar.node_analisar(state)
+
+        assert curvas_recebidas == {"di_pre": {12: 14.0}}
+        assert "ntnb" not in curvas_recebidas
+
 
 class TestPipelineRun:
-    @pytest.mark.asyncio
-    async def test_run_demo_fii_sem_rede(self):
-        from src.collectors.pipeline import CollectionPipeline
-        from datetime import date
-
-        p = CollectionPipeline()
-        ofertas, docs, macro = await p.run(
-            data_inicio=date.today(),
-            data_fim=date.today(),
-            baixar_pdfs=False,
-            demo=True,
-        )
-
-        assert len(ofertas) >= 5
-        assert docs == []
-        assert macro["regime_mercado"] == "demo_fechamento_spreads"
-        assert all(o.get("fonte") == "demo_fii" for o in ofertas)
-        assert all(o.get("produto") == "fii" for o in ofertas)
-
     @pytest.mark.asyncio
     @pytest.mark.slow
     @pytest.mark.live
     @pytest.mark.skipif(os.getenv("RUN_LIVE_TESTS") != "1", reason="Defina RUN_LIVE_TESTS=1 para validar fontes externas")
     async def test_run_real_coleta_recente(self):
-        from src.collectors.pipeline import CollectionPipeline
         from datetime import date, timedelta
+
+        from src.collectors.pipeline import CollectionPipeline
         from src.config import settings
 
         p = CollectionPipeline()

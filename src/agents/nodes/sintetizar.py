@@ -40,6 +40,13 @@ def node_sintetizar(state: PipelineState) -> PipelineState:
     if detectacoes:
         linhas.append(f"Deteccoes pre-publica: {len(detectacoes)}")
 
+    expansao = state.get("relatorio_expansao", {})
+    if expansao:
+        fontes = expansao.get("ofertas_por_fonte", {})
+        complementares = sum(v for k, v in fontes.items() if str(k).startswith("securitizadora_"))
+        if complementares:
+            linhas.append(f"Expansao de fontes: {complementares} ofertas complementares materializadas")
+
     erros = state.get("erros", [])
     if erros:
         linhas.append(f"Erros: {len(erros)}")

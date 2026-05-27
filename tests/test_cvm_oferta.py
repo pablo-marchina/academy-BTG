@@ -1,7 +1,8 @@
 """Testes para o coletor CVM Oferta (filtro de produtos)."""
-import pytest
-from unittest.mock import patch, AsyncMock
 from datetime import date
+from unittest.mock import AsyncMock, patch
+
+import pytest
 
 
 class TestProdutosRF:
@@ -27,8 +28,9 @@ class TestProdutosRF:
 
 @pytest.mark.asyncio
 async def test_parse_resolucao160_filtro_exato():
-    from src.collectors.cvm_oferta import _parse_resolucao160
     import pandas as pd
+
+    from src.collectors.cvm_oferta import _parse_resolucao160
     data_inicio = date(2020, 1, 1)
     df = pd.DataFrame([
         {"Valor_Mobiliario": "debêntures", "Nome_Emissor": "Empresa A", "Data_Registro": "2024-01-01"},
@@ -43,8 +45,9 @@ async def test_parse_resolucao160_filtro_exato():
 
 @pytest.mark.asyncio
 async def test_parse_resolucao160_rejeita_desconhecido():
-    from src.collectors.cvm_oferta import _parse_resolucao160
     import pandas as pd
+
+    from src.collectors.cvm_oferta import _parse_resolucao160
     data_inicio = date(2020, 1, 1)
     df = pd.DataFrame([
         {"Valor_Mobiliario": "ações", "Nome_Emissor": "Empresa X", "Data_Registro": "2024-01-01"},
@@ -56,8 +59,9 @@ async def test_parse_resolucao160_rejeita_desconhecido():
 
 @pytest.mark.asyncio
 async def test_parse_resolucao160_sem_produto():
-    from src.collectors.cvm_oferta import _parse_resolucao160
     import pandas as pd
+
+    from src.collectors.cvm_oferta import _parse_resolucao160
     data_inicio = date(2020, 1, 1)
     df = pd.DataFrame([
         {"Nome_Emissor": "Empresa Z", "Data_Registro": "2024-01-01"},
@@ -68,8 +72,9 @@ async def test_parse_resolucao160_sem_produto():
 
 @pytest.mark.asyncio
 async def test_parse_ofertas_filtro_exato():
-    from src.collectors.cvm_oferta import _parse_ofertas
     import pandas as pd
+
+    from src.collectors.cvm_oferta import _parse_ofertas
     data_inicio = date(2020, 1, 1)
     df = pd.DataFrame([
         {"Tipo_Ativo": "debêntures", "Nome_Emissor": "Empresa A", "Data_Emissao": "2024-01-01"},
@@ -82,8 +87,9 @@ async def test_parse_ofertas_filtro_exato():
 
 @pytest.mark.asyncio
 async def test_parse_ofertas_rejeita_outros():
-    from src.collectors.cvm_oferta import _parse_ofertas
     import pandas as pd
+
+    from src.collectors.cvm_oferta import _parse_ofertas
     data_inicio = date(2020, 1, 1)
     df = pd.DataFrame([
         {"Tipo_Ativo": "ações", "Nome_Emissor": "Empresa X", "Data_Emissao": "2024-01-01"},

@@ -14,6 +14,10 @@ class GraphRAG:
     """Grafo de conhecimento: Emissor --[emitiu]--> Oferta <--[coordenou]-- Coordenador"""
 
     def __init__(self):
+        self._novo_grafo()
+        self._carregado = False
+
+    def _novo_grafo(self) -> None:
         self._grafo: Dict[str, Dict[str, set]] = {
             "emissores": defaultdict(set),
             "ofertas": defaultdict(dict),
@@ -22,11 +26,15 @@ class GraphRAG:
             "emissor_coordenadores": defaultdict(set),
             "coordenador_emissores": defaultdict(set),
         }
+
+    def invalidar(self) -> None:
+        self._novo_grafo()
         self._carregado = False
 
-    def carregar(self):
-        if self._carregado:
+    def carregar(self, force: bool = False):
+        if self._carregado and not force:
             return
+        self._novo_grafo()
         session = SessionLocal()
         try:
             ofertas = session.query(Oferta).all()

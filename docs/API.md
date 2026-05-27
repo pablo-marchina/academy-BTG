@@ -31,7 +31,7 @@ curl -H "Authorization: Bearer $KEY" "http://localhost:8000/macro"
 
 ```bash
 # Perfis: conservador, moderado, arrojado, digital, exclusiva, especializada, personalizada
-curl -H "Authorization: Bearer $KEY" "http://localhost:8000/match?perfil=conservador&limite=5"
+curl -X POST -H "Authorization: Bearer $KEY" "http://localhost:8000/match?perfil=conservador&limite=5"
 ```
 
 ## ML
@@ -117,9 +117,9 @@ curl -X POST -H "Content-Type: application/json" \
 ## Pipeline
 
 ```bash
-# Executar demo FII deterministica sem dependencias externas
+# Executar pipeline real
 curl -X POST -H "Authorization: Bearer $KEY" \
-  "http://localhost:8000/pipeline/run?demo=true&force=true"
+  "http://localhost:8000/pipeline/run?force=true"
 
 # Histórico de execuções
 curl -H "Authorization: Bearer $KEY" "http://localhost:8000/pipeline/historico?limite=5"

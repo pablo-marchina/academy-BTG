@@ -1,16 +1,42 @@
 # Guia de Entrega
 
-## Demo
+Este guia descreve a entrega como repositorio limpo: codigo, testes, documentacao e configuracoes versionaveis. Bancos SQLite, PDFs baixados, indices Qdrant, logs, coverage, caches e builds locais sao artefatos gerados, ficam ignorados e nao precisam ser apagados para a entrega.
+
+## Preparacao
 
 ```bash
-python main.py --demo --sem-pdfs
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm ci
+npm run build
+```
+
+Se o `npm` global estiver quebrado na maquina, rode os binarios locais depois do `npm ci`:
+
+```bash
+.\node_modules\.bin\tsc.cmd -b
+.\node_modules\.bin\vite.cmd build
+```
+
+## Execucao Real
+
+```bash
+python main.py --dias 7 --sem-pdfs
 streamlit run streamlit_app.py
+uvicorn src.api.app:app --reload
 ```
 
 ## Testes
 
 ```bash
-pytest -q
+.\venv\Scripts\python.exe -m ruff check src tests --ignore=E501,F403,F401,E402,E701,F841,W291
+.\venv\Scripts\python.exe -m pytest tests -q -m "not live" --tb=short
 ```
 
 Para validar fontes externas reais:
@@ -19,6 +45,8 @@ Para validar fontes externas reais:
 $env:RUN_LIVE_TESTS="1"
 pytest -q -m live
 ```
+
+Os testes locais configuram `DATABASE_URL` para um SQLite temporario em `.pytest_tmp/`, evitando dependencia do banco local em `data/btg_intelligence.db`.
 
 ## Fontes de Indicadores FII
 
@@ -34,13 +62,6 @@ Essas fontes cobrem universo listado, informes, medidas, cadastro regulatorio e 
 
 ```env
 FII_INDICADORES_PATH=
-```
-
-`data/indicadores_fii.example.csv` e apenas um exemplo/demo de formato:
-
-```csv
-ticker,segmento,dividend_yield,p_vp,patrimonio,liquidez_diaria,cotacao,fonte
-BTLG11,Logistica,9.84%,0.94,R$ 4.20 bi,R$ 8.50 mi,R$ 101.20,demo_formato
 ```
 
 Para producao, preencha `FII_INDICADORES_PATH` com uma exportacao validada pelo time, preferencialmente de base contratada ou interna que consolide dados de B3/CVM e indicadores calculados.

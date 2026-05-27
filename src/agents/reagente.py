@@ -13,6 +13,7 @@ from langchain_groq import ChatGroq
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")
+    from langgraph.checkpoint.memory import MemorySaver
     from langgraph.prebuilt import create_react_agent
 
 from ..config import settings
@@ -164,6 +165,35 @@ def investimentos_meelion() -> str:
     return "\n".join(linhas)
 
 
+@tool
+def consultar_indicadores_fii(ticker: str) -> str:
+    """Busca indicadores de um Fundo Imobiliário (FII) pelo seu ticker no banco de dados.
+    Use para saber o P/VP, Dividend Yield, Patrimônio Líquido e Liquidez Diária de um FII.
+    Exemplo: consultar_indicadores_fii("BTLG11")
+    """
+    from ..db.engine import SessionLocal
+    from ..db.models import Oferta
+    session = SessionLocal()
+    try:
+        oferta = session.query(Oferta).filter(Oferta.ticker.ilike(f"%{ticker}%")).order_by(Oferta.atualizado_em.desc()).first()
+        if not oferta:
+            return f"Nenhum indicador encontrado para o FII {ticker} no banco de dados."
+
+        return (
+            f"Indicadores para {oferta.ticker}:\n"
+            f"- Segmento: {oferta.segmento_fii or 'N/A'}\n"
+            f"- P/VP: {oferta.p_vp or 'N/A'}\n"
+            f"- Dividend Yield: {oferta.dividend_yield or 'N/A'}\n"
+            f"- Preço Tela: R$ {oferta.preco_tela or 'N/A'}\n"
+            f"- Patrimônio: R$ {oferta.patrimonio_mm or 'N/A'} MM\n"
+            f"- Liquidez Diária: R$ {oferta.liquidez_diaria_mm or 'N/A'} MM\n"
+        )
+    except Exception as e:
+        return f"Erro ao consultar DB: {e}"
+    finally:
+        session.close()
+
+
 def build_agent():
     if not settings.GROQ_API_KEY:
         os.environ["GROQ_API_KEY"] = os.getenv("GROQ_API_KEY", "")
@@ -181,6 +211,7 @@ def build_agent():
         semantic_search,
         similar_offerings,
         market_overview,
+        consultar_indicadores_fii,
     ]
 
     system_prompt = """Você é um analista de mercado financeiro especializado em ofertas primárias de renda fixa no Brasil.
@@ -204,10 +235,12 @@ Ao responder:
 - Sempre consulte as ferramentas disponíveis antes de responder sobre dados concretos
 - Para perguntas sobre relacionamentos, use graph_query
 - Para ofertas similares, use semantic_search
+- Para FIIs, use consultar_indicadores_fii
 - Cite volumes em reais (ex: R$ 2,3 bilhões) e use linguagem técnica mas acessível
 - Seja objetivo: números primeiro, interpretação depois"""
 
-    return create_react_agent(llm, tools, prompt=system_prompt)
+    checkpointer = MemorySaver()
+    return create_react_agent(llm, tools, prompt=system_prompt, checkpointer=checkpointer)
 
 
 def main():
@@ -227,6 +260,7 @@ def main():
 
         for step in agent.stream(
             {"messages": [{"role": "user", "content": pergunta}]},
+            {"configurable": {"thread_id": "chat_local"}},
             stream_mode="updates",
         ):
             if "tools" in step:

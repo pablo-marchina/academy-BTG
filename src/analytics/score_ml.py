@@ -51,6 +51,13 @@ def _carregar_treino() -> pd.DataFrame:
             spread = o.spread_curva_bps
             rating = _rating_num(o.rating)
             produto = o.produto or ""
+            meta = o.metadata_json or {}
+            tem_cnpj = 1 if bool(meta.get("cnpj") or meta.get("campo_fontes", {}).get("cnpj")) else 0
+            tem_doc_sre = 1 if bool(meta.get("id_requerimento")) else 0
+            tem_admin = 1 if bool(o.administrador) else 0
+            tem_gestor = 1 if bool(o.gestor) else 0
+            derivados = meta.get("derivados", {}) if isinstance(meta.get("derivados"), dict) else {}
+            metricas_derivados = meta.get("metricas_derivados", {}) if isinstance(meta.get("metricas_derivados"), dict) else {}
             data.append({
                 "spread_bps": spread,
                 "rating_num": rating,
@@ -59,6 +66,16 @@ def _carregar_treino() -> pd.DataFrame:
                 "issuer_presenca_pts": o.issuer_presenca_pts or 50,
                 "lastro_pts": o.lastro_pts or 50,
                 "prazo_reserva_pts": o.prazo_reserva_pts or 50,
+                "tem_cnpj": tem_cnpj,
+                "tem_documento_sre": tem_doc_sre,
+                "tem_administrador": tem_admin,
+                "tem_gestor": tem_gestor,
+                "tem_pvp_derivado": 1 if "p_vp" in derivados else 0,
+                "tem_spread_derivado": 1 if "spread_bps" in derivados or "spread_curva_bps" in derivados else 0,
+                "tem_taxa_liquida": 1 if bool(o.taxa_liquida or "taxa_liquida" in derivados) else 0,
+                "pct_campos_derivados": metricas_derivados.get("percentual_campos_derivados", 0),
+                "pct_campos_observados": metricas_derivados.get("percentual_campos_observados", 0),
+                "pct_campos_indisponiveis": metricas_derivados.get("percentual_campos_indisponiveis", 0),
                 "score": o.score_atratividade or 50,
                 "produto": produto,
             })
@@ -82,7 +99,11 @@ def treinar_modelo() -> Dict[str, Any]:
 
     produto_dummies = pd.get_dummies(df["produto"], prefix="prod")
     X = pd.concat([
-        df[["spread_bps", "rating_num", "volume_mm", "duration_pts", "issuer_presenca_pts", "lastro_pts", "prazo_reserva_pts"]],
+        df[["spread_bps", "rating_num", "volume_mm", "duration_pts", "issuer_presenca_pts",
+            "lastro_pts", "prazo_reserva_pts", "tem_cnpj", "tem_documento_sre",
+            "tem_administrador", "tem_gestor", "tem_pvp_derivado", "tem_spread_derivado",
+            "tem_taxa_liquida", "pct_campos_derivados", "pct_campos_observados",
+            "pct_campos_indisponiveis"]],
         produto_dummies,
     ], axis=1)
     y = df["score"]
@@ -139,11 +160,26 @@ def prever_score(oferta: Dict[str, Any]) -> Dict[str, Any]:
     issuer_presenca_pts = oferta.get("componentes", {}).get("issuer_presenca_pts", 50)
     lastro_pts = oferta.get("componentes", {}).get("lastro_pts", 50)
     prazo_reserva_pts = oferta.get("componentes", {}).get("prazo_reserva_pts", 50)
+    tem_cnpj = 1 if oferta.get("metadata", {}).get("cnpj") else 0
+    tem_doc_sre = 1 if oferta.get("metadata", {}).get("id_requerimento") else 0
+    tem_admin = 1 if oferta.get("administrador") else 0
+    tem_gestor = 1 if oferta.get("gestor") else 0
+    meta = oferta.get("metadata", {}) or {}
+    derivados = meta.get("derivados", {}) if isinstance(meta.get("derivados"), dict) else {}
+    metricas_derivados = meta.get("metricas_derivados", {}) if isinstance(meta.get("metricas_derivados"), dict) else {}
     produto = oferta.get("produto", "")
 
     row = {"spread_bps": spread, "rating_num": rating, "volume_mm": volume,
            "duration_pts": duration_pts, "issuer_presenca_pts": issuer_presenca_pts,
-           "lastro_pts": lastro_pts, "prazo_reserva_pts": prazo_reserva_pts}
+           "lastro_pts": lastro_pts, "prazo_reserva_pts": prazo_reserva_pts,
+           "tem_cnpj": tem_cnpj, "tem_documento_sre": tem_doc_sre,
+           "tem_administrador": tem_admin, "tem_gestor": tem_gestor,
+           "tem_pvp_derivado": 1 if "p_vp" in derivados else 0,
+           "tem_spread_derivado": 1 if "spread_bps" in derivados or "spread_curva_bps" in derivados else 0,
+           "tem_taxa_liquida": 1 if oferta.get("taxa_liquida") or "taxa_liquida" in derivados else 0,
+           "pct_campos_derivados": metricas_derivados.get("percentual_campos_derivados", 0),
+           "pct_campos_observados": metricas_derivados.get("percentual_campos_observados", 0),
+           "pct_campos_indisponiveis": metricas_derivados.get("percentual_campos_indisponiveis", 0)}
     for feat in _features:
         if feat.startswith("prod_"):
             row[feat] = 1 if feat == f"prod_{produto}" else 0

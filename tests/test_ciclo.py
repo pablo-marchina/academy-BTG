@@ -3,7 +3,7 @@ from datetime import date
 from src.analytics.ciclo import inferir_status_ciclo
 
 
-def test_inferir_status_em_reserva_por_prazo_demo():
+def test_inferir_status_em_reserva_por_prazo():
     oferta = {"metadata": {"prazo_reserva_dias": 10}}
 
     assert inferir_status_ciclo(oferta, hoje=date(2026, 5, 24)) == "em_reserva"

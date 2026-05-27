@@ -7,11 +7,13 @@ from typing import List, Optional, Tuple
 import httpx
 import pandas as pd
 
+from src.config import settings
+
 from ..models.raw import RawDocument, RawOffer
 
 logger = logging.getLogger(__name__)
 
-URL_ZIP = "https://dados.cvm.gov.br/dados/oferta/DISTRIB/DADOS/oferta_distribuicao.zip"
+URL_ZIP = settings.cvm_oferta_distrib_url
 PRODUTOS_RF = {
     "debênture", "debentures", "debêntures",
     "cri", "cra", "cdb", "lci", "lca",
@@ -24,7 +26,7 @@ PRODUTOS_RF = {
 
 
 async def coletar_ofertas_cvm(data_inicio) -> Tuple[List[RawOffer], List[RawDocument]]:
-    async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=settings.CVM_TIMEOUT, follow_redirects=True) as client:
         resp = await client.get(URL_ZIP)
         if resp.status_code != 200:
             logger.warning(f"[CVM-Oferta] ZIP retornou {resp.status_code}")
@@ -61,6 +63,28 @@ def _parse_ofertas(df: pd.DataFrame, data_inicio) -> List[RawOffer]:
         emissor = str(row.get("Nome_Emissor", "") or "").strip()
         if not emissor:
             continue
+        cnpj_emissor = str(row.get("CNPJ_Emissor", "") or "").strip()
+        data_emissao = str(row.get("Data_Emissao", "") or "")
+        data_reg_csv = str(row.get("Data_Registro", "") or "")
+        especie = str(row.get("Especie", "") or "").strip()
+        forma = str(row.get("Forma", "") or "").strip()
+        prazo_dias = str(row.get("Prazo_Dias", "") or "").strip()
+        quantidade = str(row.get("Quantidade", "") or "").strip()
+        metadata = {}
+        if cnpj_emissor:
+            metadata["cnpj_emissor"] = cnpj_emissor
+        if data_emissao and data_emissao != "NaT":
+            metadata["data_emissao"] = data_emissao
+        if data_reg_csv and data_reg_csv != "NaT":
+            metadata["data_registro"] = data_reg_csv
+        if especie:
+            metadata["especie"] = especie
+        if forma:
+            metadata["forma"] = forma
+        if prazo_dias:
+            metadata["prazo_dias"] = prazo_dias
+        if quantidade:
+            metadata["quantidade"] = quantidade
         ofertas.append(RawOffer(
             codigo=str(row.get("Numero_Registro_Oferta", "") or ""),
             emissor=emissor,
@@ -72,6 +96,7 @@ def _parse_ofertas(df: pd.DataFrame, data_inicio) -> List[RawOffer]:
             volume_mm=_parse_valor(row.get("Valor_Total")),
             data_coleta=datetime.now(),
             fonte="cvm_oferta",
+            metadata=metadata,
         ))
     return ofertas
 
@@ -89,6 +114,22 @@ def _parse_resolucao160(df: pd.DataFrame, data_inicio) -> List[RawOffer]:
         emissor = str(row.get("Nome_Emissor", "") or "").strip()
         if not emissor:
             continue
+        cnpj_emissor = str(row.get("CNPJ_Emissor", "") or "").strip()
+        data_emissao = str(row.get("Data_Emissao", "") or "")
+        data_registro = str(row.get("Data_Registro", "") or "")
+        especie = str(row.get("Especie", "") or "").strip()
+        forma = str(row.get("Forma", "") or "").strip()
+        metadata = {}
+        if cnpj_emissor:
+            metadata["cnpj_emissor"] = cnpj_emissor
+        if data_emissao and data_emissao != "NaT":
+            metadata["data_emissao"] = data_emissao
+        if data_registro and data_registro != "NaT":
+            metadata["data_registro_resolucao"] = data_registro
+        if especie:
+            metadata["especie"] = especie
+        if forma:
+            metadata["forma"] = forma
         ofertas.append(RawOffer(
             codigo=str(row.get("Numero_Requerimento", "") or ""),
             emissor=emissor,
@@ -101,6 +142,7 @@ def _parse_resolucao160(df: pd.DataFrame, data_inicio) -> List[RawOffer]:
             volume_mm=_parse_valor(row.get("Valor_Total_Registrado")),
             data_coleta=datetime.now(),
             fonte="cvm_resolucao160",
+            metadata=metadata,
         ))
     return ofertas
 

@@ -5,6 +5,7 @@ __pycache__/
 .coverage
 .mypy_cache/
 .pytest_cache/
+.pytest_tmp/
 .venv/
 venv/
 env/
@@ -18,11 +19,21 @@ env/
 data/pdfs/
 data/qdrant/
 data/*.db
+data/*.db-shm
+data/*.db-wal
 data/*.json
 data/modelos/*.joblib
 logs/
 context/
 *.log
+.ruff_cache/
+coverage.xml
+artifacts/
+.streamlit/
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/*.tsbuildinfo
 
 # OS
 .DS_Store

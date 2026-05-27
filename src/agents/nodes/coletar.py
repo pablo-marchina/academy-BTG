@@ -15,12 +15,12 @@ async def node_coletar(state: PipelineState) -> PipelineState:
         data_inicio=state["data_inicio"],
         data_fim=state.get("data_fim"),
         baixar_pdfs=state.get("baixar_pdfs", True),
-        demo=state.get("demo", False),
     )
-    curvas = {} if state.get("demo", False) else await pipeline.fetch_curvas()
+    curvas = await pipeline.fetch_curvas()
 
     state["ofertas"] = [to_json_safe(o) for o in ofertas]
     state["documentos"] = [to_json_safe(d) for d in documentos]
     state["macro"] = to_json_safe(macro)
     state["curvas"] = to_json_safe(curvas)
+    state["relatorio_expansao"] = to_json_safe(pipeline.last_expansion_report)
     return state

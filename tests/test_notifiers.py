@@ -1,6 +1,7 @@
 """Testes para os notifiers."""
-import pytest
 from unittest.mock import patch
+
+import pytest
 
 
 class TestTelegram:
@@ -17,7 +18,7 @@ class TestTelegram:
             assert enviar_mensagem("teste") is False
 
     def test_watchlist(self):
-        from src.notifiers.telegram import adicionar_watchlist, remover_watchlist, EMISSORES_WATCHLIST
+        from src.notifiers.telegram import EMISSORES_WATCHLIST, adicionar_watchlist, remover_watchlist
         adicionar_watchlist("Petrobras")
         assert "Petrobras" in EMISSORES_WATCHLIST
         remover_watchlist("Petrobras")

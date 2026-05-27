@@ -13,22 +13,13 @@ import httpx
 import pandas as pd
 from bcb import sgs
 
+from src.config import settings
+
 logger = logging.getLogger(__name__)
 
-SGS_SERIES = {
-    "selic_meta":   432,
-    "di_overnight": 12,
-    "ipca_mensal":  433,
-    "ptax_dolar":   1,
-    "igpm_mensal":  189,
-}
-
-SGS_HTTP = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.{}/dados?formato=json"
-
-FOCUS_BASE = (
-    "https://olinda.bcb.gov.br/olinda/servico/Expectativas"
-    "/versao/v1/odata"
-)
+SGS_SERIES = settings.sgs_series
+SGS_HTTP = f"{settings.BCB_BASE_URL}/dados/serie/bcdata.sgs.{{}}/dados?formato=json"
+FOCUS_BASE = settings.BCB_OLINDA_URL
 
 
 def _sgs_para_series(resp_json: list) -> pd.Series:
@@ -43,7 +34,7 @@ def _sgs_para_series(resp_json: list) -> pd.Series:
 
 class BCBCollector:
     name = "bcb"
-    LOOKBACK_DIAS = 365
+    LOOKBACK_DIAS = settings.BCB_LOOKBACK_DAYS
 
     async def collect_macro(
         self,
@@ -58,9 +49,19 @@ class BCBCollector:
         resultado = {
             "series":       series,
             "selic_atual":  self._ultimo(series, "selic_meta"),
+            "di_overnight": self._ultimo(series, "di_overnight"),
             "ipca_12m":     self._acum12m(series, "ipca_mensal"),
             "igpm_12m":     self._acum12m(series, "igpm_mensal"),
+            "inpc_12m":     self._acum12m(series, "inpc_mensal"),
+            "igp_di_12m":   self._acum12m(series, "igp_di_mensal"),
+            "ipc_fipe":     self._ultimo(series, "ipc_fipe"),
             "ptax_dolar":   self._ultimo(series, "ptax_dolar"),
+            "selic_acumulada_12m": self._ultimo(series, "selic_acumulada_12m"),
+            "producao_industrial": self._ultimo(series, "producao_industrial"),
+            "taxa_desemprego": self._ultimo(series, "taxa_desemprego"),
+            "divida_liquida_sgp": self._ultimo(series, "divida_liquida_sgp"),
+            "resultado_primario": self._ultimo(series, "resultado_primario"),
+            "controle_credito": self._ultimo(series, "controle_credito"),
         }
 
         focus = await self._fetch_focus()
@@ -132,11 +133,11 @@ class BCBCollector:
         series: Dict[str, pd.Series] = {}
         inicio_str = inicio.strftime("%d/%m/%Y")
         fim_str = fim.strftime("%d/%m/%Y")
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with httpx.AsyncClient(timeout=settings.BCB_TIMEOUT) as client:
             for nome in nomes:
                 codigo = SGS_SERIES[nome]
                 url = SGS_HTTP.format(codigo)
-                for tentativa in range(3):
+                for tentativa in range(settings.HTTP_MAX_RETRIES):
                     try:
                         resp = await client.get(
                             url,
@@ -151,7 +152,7 @@ class BCBCollector:
                             break
                     except Exception as e:
                         logger.debug(f"[BCB] HTTP {nome} (tentativa {tentativa+1}): {e}")
-                    await asyncio.sleep(2 ** tentativa)
+                    await asyncio.sleep(settings.HTTP_BACKOFF_BASE ** tentativa)
         return series
 
     # ------------------------------------------------------------------ #
@@ -160,23 +161,50 @@ class BCBCollector:
 
     async def _fetch_focus(self) -> Dict:
         focus = {}
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with httpx.AsyncClient(timeout=settings.BCB_TIMEOUT) as client:
             from datetime import datetime
             ano_atual = str(datetime.now().year)
+            top = settings.BCB_FOCUS_TOP
+
             focus["selic"] = await self._odata(client, "ExpectativasMercadoSelic",
                 filtro=f"contains(Reuniao,'{ano_atual}')",
-                campos="Indicador,Data,Reuniao,Media,Mediana", top=6)
+                campos="Indicador,Data,Reuniao,Media,Mediana", top=top)
             if not focus.get("selic"):
                 focus["selic"] = await self._odata(client, "ExpectativasMercadoSelic",
-                    filtro=None, campos="Indicador,Data,Reuniao,Media,Mediana", top=6)
+                    filtro=None, campos="Indicador,Data,Reuniao,Media,Mediana", top=top)
 
             focus["ipca"] = await self._odata(client, "ExpectativasMercadoInflacao12Meses",
                 filtro="contains(Indicador,'IPCA')",
-                campos="Indicador,Data,Media,Mediana", top=6, orderby="Data desc")
+                campos="Indicador,Data,Media,Mediana", top=top, orderby="Data desc")
+
+            focus["cambio"] = await self._odata(client, "ExpectativasMercadoCambio",
+                filtro="contains(Indicador,'Cambio')",
+                campos="Indicador,Data,Media,Mediana", top=top, orderby="Data desc")
+
+            focus["igp_m"] = await self._odata(client, "ExpectativasMercadoIndice",
+                filtro="contains(Indicador,'IGP-M')",
+                campos="Indicador,Data,Media,Mediana", top=top, orderby="Data desc")
+
+            focus["inpc"] = await self._odata(client, "ExpectativasMercadoIndice",
+                filtro="contains(Indicador,'INPC')",
+                campos="Indicador,Data,Media,Mediana", top=top, orderby="Data desc")
+
+            focus["resultado_primario"] = await self._odata(client, "ExpectativasMercadoResultadoPrimario",
+                filtro="contains(Indicador,'Resultado Primario')",
+                campos="Indicador,Data,Media,Mediana", top=top, orderby="Data desc")
+
+            focus["divida_liquida"] = await self._odata(client, "ExpectativasMercadoDividaLiquida",
+                filtro="contains(Indicador,'Divida Liquida')",
+                campos="Indicador,Data,Media,Mediana", top=top, orderby="Data desc")
+
+            focus["pib_trimestral"] = await self._odata(client, "ExpectativasMercadoTrimestrais",
+                filtro="contains(Indicador,'PIB')",
+                campos="Indicador,Data,Media,Mediana", top=top, orderby="Data desc")
 
         n_selic = len(focus.get("selic", []))
         n_ipca = len(focus.get("ipca", []))
-        logger.info(f"[BCB] Focus: SELIC={n_selic} obs, IPCA={n_ipca} obs")
+        n_outros = sum(len(v) for k, v in focus.items() if k not in ("selic", "ipca"))
+        logger.info(f"[BCB] Focus: SELIC={n_selic}, IPCA={n_ipca}, outros={n_outros}")
         return focus
 
     async def _odata(
@@ -194,17 +222,17 @@ class BCBCollector:
         if filtro:
             params["$filter"] = filtro
 
-        for tentativa in range(3):
+        for tentativa in range(settings.HTTP_MAX_RETRIES):
             try:
                 resp = await client.get(f"{FOCUS_BASE}/{endpoint}", params=params)
                 if resp.status_code == 200:
                     return resp.json().get("value", [])
-                logger.debug(f"[BCB Focus] {endpoint}: HTTP {resp.status_code} (tentativa {tentativa+1}/3)")
+                logger.debug(f"[BCB Focus] {endpoint}: HTTP {resp.status_code} (tentativa {tentativa+1}/{settings.HTTP_MAX_RETRIES})")
                 if resp.status_code != 503:
                     break
             except Exception as e:
-                logger.debug(f"[BCB Focus] {endpoint}: {e} (tentativa {tentativa+1}/3)")
-            await asyncio.sleep(2 ** tentativa)
+                logger.debug(f"[BCB Focus] {endpoint}: {e} (tentativa {tentativa+1}/{settings.HTTP_MAX_RETRIES})")
+            await asyncio.sleep(settings.HTTP_BACKOFF_BASE ** tentativa)
         return []
 
     # ------------------------------------------------------------------ #
@@ -253,16 +281,28 @@ class BCBCollector:
         target = self._selic_proxima(focus) or selic * 0.95
         return {
             p: round(selic + (target - selic) * f, 4)
-            for p, f in [(1,0),(3,0),(6,.1),(12,.3),(24,.6),(36,1),(60,1),(120,1)]
+            for p, f in settings.CURVA_DI_PAIRS
         }
 
     def _regime(self, series: Dict) -> str:
         try:
             s = series.get("selic_meta")
-            if s is not None and len(s) >= 3:
+            if s is not None and len(s) >= settings.REGIME_MIN_POINTS:
                 v = float(s.iloc[-1]) - float(s.iloc[-3])
-                if v > 0.25:  return "abertura_spreads"
-                if v < -0.25: return "fechamento_spreads"
+                if v > settings.REGIME_ABERTURA_THRESHOLD:
+                    return "abertura_spreads"
+                if v < settings.REGIME_FECHAMENTO_THRESHOLD:
+                    return "fechamento_spreads"
         except Exception:
             pass
         return "neutro"
+
+    def _ultimo_n(self, series: Dict, nome: str, n: int = 1) -> float:
+        """Retorna o valor mais recente de uma série."""
+        try:
+            s = series.get(nome)
+            if s is not None and len(s) >= n:
+                return round(float(s.iloc[-n]), 4)
+        except Exception:
+            pass
+        return 0.0

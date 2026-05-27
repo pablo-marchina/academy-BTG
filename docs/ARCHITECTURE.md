@@ -90,7 +90,7 @@ flowchart TD
 |-----------|------------|--------|
 | Orquestrador | LangGraph | 1.2+ |
 | LLM | Groq Llama 4 Scout | via API |
-| Embeddings | Serafim 900m (Portuguese) | 1536d |
+| Embeddings | BERTimbau large (`neuralmind/bert-large-portuguese-cased`) | 1024d |
 | Vector Store | Qdrant | 1.17+ |
 | ORM | SQLAlchemy 2.0 | Async |
 | API | FastAPI | 0.136+ |
@@ -104,4 +104,4 @@ flowchart TD
 2. **Qdrant em vez de ChromaDB**: Performance em disco, disk mode
 3. **SQLite em vez de PostgreSQL**: Simplicidade para o escopo do projeto
 4. **Groq em vez de OpenAI**: Custo 3-4x menor, velocidade superior
-5. **Serafim 900m em vez de BERTimbau**: Melhor accuracy em IR
+5. **BERTimbau large para embeddings**: modelo em portugues alinhado a colecoes Qdrant de 1024 dimensoes

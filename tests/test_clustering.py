@@ -1,11 +1,12 @@
 """Testes do DBSCAN clustering."""
-import pytest
 import numpy as np
+import pytest
+
 from src.analytics.clustering import (
+    _numerar_produto,
+    _numerar_rating,
     clusterizar_ofertas,
     extrair_features,
-    _numerar_rating,
-    _numerar_produto,
 )
 
 

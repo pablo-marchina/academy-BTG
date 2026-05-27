@@ -42,7 +42,6 @@ else:
 from src.api.logging_config import setup_sentry
 setup_sentry()
 
-from src.agents.gestor import run_pipeline
 from src.collectors.bcb_collector import BCBCollector
 
 
@@ -54,6 +53,8 @@ async def main(args: argparse.Namespace) -> None:
         chat_main()
         return
 
+    from src.agents.gestor import run_pipeline
+
     if args.apenas_macro:
         await testar_macro()
         return
@@ -63,15 +64,11 @@ async def main(args: argparse.Namespace) -> None:
     print(f"\n{'='*60}")
     print(f"  BTG Intelligence - Pipeline de Inteligencia")
     print(f"  Periodo: {data_inicio.isoformat()} -> {date.today().isoformat()}")
-    if args.demo:
-        print("  Modo: DEMO FII deterministico")
     print(f"{'='*60}\n")
 
     resultado = await run_pipeline(
         data_inicio=data_inicio,
         baixar_pdfs=not args.sem_pdfs,
-        force=args.demo,
-        demo=args.demo,
     )
 
     analise = resultado.get("analise", {})
@@ -102,7 +99,7 @@ async def main(args: argparse.Namespace) -> None:
 
     curva = macro.get("curva_di", {})
     if curva:
-        print("\n  Curva DI estimada (meses: taxa %):")
+        print("\n  Curva DI (meses: taxa %):")
         for prazo, taxa in sorted(curva.items()):
             print(f"    {prazo:>4} meses -> {taxa:.2f}%")
 
@@ -124,7 +121,7 @@ async def testar_macro() -> None:
 
     curva = resultado.get("curva_di", {})
     if curva:
-        print("\n  Curva DI estimada:")
+        print("\n  Curva DI:")
         for prazo, taxa in sorted(curva.items()):
             print(f"    {prazo:>4} meses -> {taxa:.2f}%")
 
@@ -133,16 +130,35 @@ async def testar_macro() -> None:
         print(f"\n  Focus IPCA (última leitura): {focus_ipca[0]}")
 
 
-if __name__ == "__main__":
+def cli_entry():
+    """Entrypoint for console_scripts (pyproject.toml)."""
     parser = argparse.ArgumentParser(description="BTG Intelligence — Pipeline de inteligência")
     parser.add_argument("--dias", type=int, default=30, help="Dias para buscar (default: 30)")
     parser.add_argument("--sem-pdfs", action="store_true", help="Não baixar PDFs")
     parser.add_argument("--apenas-macro", action="store_true", help="Testar só dados macro BCB")
     parser.add_argument("--chat", action="store_true", help="Modo conversacional (agente ReAct)")
-    parser.add_argument("--demo", action="store_true", help="Executar demo deterministica de FIIs sem rede externa")
     parser.add_argument("--retention", type=int, nargs="?", const=90, help="Limpar dados mais velhos que N dias")
     parser.add_argument("--treinar-ml", action="store_true", help="Treinar modelos ML")
+    parser.add_argument("--backfill", action="store_true", help="Gerar complementos para todas as ofertas")
+    parser.add_argument("--reconciliar", action="store_true", help="Reconciliar extracoes antes do backfill")
+    parser.add_argument("--enriquecer", action="store_true", help="Enriquecer ofertas com fontes externas (CNPJ, FII, Yahoo, etc.)")
+    parser.add_argument("--incluir-jina", action="store_true", help="Incluir ofertas jina no enriquecimento")
+    parser.add_argument("--force", action="store_true", help="Forçar re-enriquecimento mesmo se ja processado")
     args = parser.parse_args()
+
+    if args.enriquecer:
+        from scripts.enriquecer_ofertas import enriquecer_todas_ofertas
+        print("\n=== Enriquecimento em massa de ofertas ===\n")
+        relatorio = enriquecer_todas_ofertas(force=args.force, incluir_jina=args.incluir_jina)
+        print(f"Relatorio: {relatorio}")
+        sys.exit(0)
+
+    if args.backfill:
+        from scripts.backfill_complementos import backfill_complementos
+        print("\n=== Backfill de complementos ===\n")
+        relatorio = backfill_complementos(reconciliar=True if args.reconciliar else False)
+        print(f"Relatorio: {relatorio}")
+        sys.exit(0)
 
     if args.retention:
         from src.db.retention import limpar_dados_antigos
@@ -159,3 +175,7 @@ if __name__ == "__main__":
         sys.exit(0)
 
     asyncio.run(main(args))
+
+
+if __name__ == "__main__":
+    cli_entry()

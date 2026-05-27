@@ -1,12 +1,13 @@
 """Testes do score de atratividade."""
 import pytest
+
 from src.analytics.score import (
+    GARANTIA_PONTOS,
+    RATING_PONTOS,
+    calcular_garantia_pontos,
+    calcular_rating_pontos,
     calcular_score,
     calcular_score_fii,
-    calcular_rating_pontos,
-    calcular_garantia_pontos,
-    RATING_PONTOS,
-    GARANTIA_PONTOS,
 )
 
 
@@ -85,6 +86,66 @@ class TestCalcularScore:
         assert "p_v_p" not in r["decomposicao"]
         assert "p_vp" in r["decomposicao"]
 
+    def test_score_fii_normaliza_dividend_yield_fracionario(self):
+        percentual = calcular_score_fii({
+            "produto": "fii",
+            "codigo": "FII-PCT",
+            "dividend_yield": 9.84,
+            "p_vp": 0.96,
+        })
+        fracionario = calcular_score_fii({
+            "produto": "fii",
+            "codigo": "FII-FRAC",
+            "dividend_yield": 0.0984,
+            "p_vp": 0.96,
+        })
+
+        assert fracionario["fii_metricas"]["dividend_yield"] == pytest.approx(9.84)
+        assert fracionario["decomposicao"]["yield"] == percentual["decomposicao"]["yield"]
+
     def test_calcular_score_encaminha_fii(self):
         r = calcular_score({"produto": "fii", "dividend_yield": 10, "codigo": "X"})
         assert "fii_metricas" in r
+
+    def test_score_considera_dados_operacionais_no_decomposicao(self):
+        oferta = {
+            "produto": "debenture",
+            "codigo": "ABC123",
+            "taxa_raw": "1.35",
+            "vencimento": "2030-01-01",
+            "coordenador": "BTG",
+            "metadata": {
+                "cnpj": "12.345.678/0001-90",
+                "administrador": "Admin",
+                "gestor": "Gestor",
+                "custodiante": "Custodiante",
+                "escriturador": "Escriturador",
+                "documentos_vinculados": 2,
+                "regime_distribuicao": "Melhores Esforcos",
+                "mercado_negociacao": "B3",
+            },
+        }
+
+        r = calcular_score(oferta, {"spread_bps": 80})
+
+        assert r["decomposicao"]["dados_operacionais"] > 70
+        assert r["componentes"]["complexidade_pts"] >= 70
+
+    def test_score_fii_considera_qualidade_operacional(self):
+        oferta = {
+            "produto": "fii",
+            "codigo": "FII-OFERTA",
+            "metadata": {
+                "cnpj": "66.629.246/0001-35",
+                "gestor": "Gestor",
+                "administrador": "Administrador",
+                "custodiante": "Custodiante",
+                "escriturador": "Escriturador",
+                "documentos_vinculados": 1,
+            },
+        }
+
+        r = calcular_score_fii(oferta)
+
+        assert r["decomposicao"]["qualidade_operacional"] == 100
+        assert r["score_confianca"] > 0.45

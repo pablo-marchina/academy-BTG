@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import logging
 import time
+from collections import Counter
 from datetime import date, timedelta
 from typing import Any, Dict, Optional
 
@@ -103,9 +104,30 @@ def _resultado_cacheado(data_inicio: date, data_fim: date) -> Dict[str, Any]:
             "detectacoes_pre_publica": [],
             "graphrag_indexado": bool(ofertas),
             "erros": [],
+            "resumo_fontes": _resumo_fontes(ofertas),
         }
     finally:
         session.close()
+
+
+def _resumo_fontes(ofertas: list[dict]) -> dict:
+    fontes_ofertas = Counter(str(o.get("fonte") or "desconhecida") for o in ofertas)
+    fontes_campos = Counter()
+    ofertas_com_fontes_campo = 0
+    for oferta in ofertas:
+        metadata = oferta.get("metadata") or oferta.get("metadata_json") or {}
+        if not isinstance(metadata, dict):
+            continue
+        fontes = metadata.get("fontes_indicadores_fii") or {}
+        if fontes:
+            ofertas_com_fontes_campo += 1
+        for fonte in fontes.values():
+            fontes_campos[str(fonte or "desconhecida")] += 1
+    return {
+        "ofertas_por_fonte": dict(sorted(fontes_ofertas.items())),
+        "campos_por_fonte": dict(sorted(fontes_campos.items())),
+        "ofertas_com_fontes_campo": ofertas_com_fontes_campo,
+    }
 
 
 def build_gestor() -> StateGraph:
@@ -141,7 +163,6 @@ async def run_pipeline(
     data_fim: Optional[date] = None,
     baixar_pdfs: bool = True,
     force: bool = False,
-    demo: bool = False,
 ) -> Dict[str, Any]:
     if not data_inicio:
         data_inicio = date.today() - timedelta(days=settings.DATE_LOOKBACK_DAYS)
@@ -174,7 +195,6 @@ async def run_pipeline(
         "data_inicio": data_inicio,
         "data_fim": data_fim,
         "baixar_pdfs": baixar_pdfs,
-        "demo": demo,
         "erros": [],
         "ofertas": [],
         "documentos": [],
@@ -182,6 +202,7 @@ async def run_pipeline(
         "ofertas_normalizadas": [],
         "macro": {},
         "curvas": {},
+        "relatorio_expansao": {},
         "analise": {},
         "detectacoes_pre_publica": [],
         "graphrag_indexado": False,
@@ -198,6 +219,8 @@ async def run_pipeline(
     ofertas = result.get("ofertas", [])
     documentos = result.get("documentos", [])
     erros = result.get("erros", [])
+    resumo_fontes = _resumo_fontes(ofertas)
+    result["resumo_fontes"] = resumo_fontes
 
     try:
         from ..api.metrics import registrar_coleta, registrar_duracao, registrar_ultima_coleta
@@ -239,7 +262,13 @@ async def run_pipeline(
     except Exception:
         pass
 
-    logger.info(f"[Pipeline] Concluido em {duracao:.0f}s, {len(ofertas)} ofertas, {len(erros)} erros")
+    logger.info(
+        "[Pipeline] Concluido em %.0fs, %s ofertas, %s erros, fontes=%s",
+        duracao,
+        len(ofertas),
+        len(erros),
+        resumo_fontes.get("ofertas_por_fonte", {}),
+    )
 
     return result
 

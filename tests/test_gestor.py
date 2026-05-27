@@ -1,5 +1,6 @@
 """Testes para o gestor (StateGraph)."""
 import asyncio
+
 import pytest
 
 
@@ -32,18 +33,8 @@ class TestBuildGestor:
 @pytest.mark.slow
 class TestRunPipeline:
     @pytest.mark.asyncio
-    async def test_run_pipeline_demo_fii(self):
-        from src.agents.gestor import run_pipeline
-
-        result = await run_pipeline(baixar_pdfs=False, force=True, demo=True)
-
-        assert isinstance(result, dict)
-        assert result["macro"]["regime_mercado"] == "demo_fechamento_spreads"
-        assert len(result.get("ofertas", [])) >= 5
-        assert result.get("analise", {}).get("scores")
-        assert all(o.get("produto") == "fii" for o in result.get("ofertas", []))
-
-    @pytest.mark.asyncio
+    @pytest.mark.live
+    @pytest.mark.skipif(__import__("os").getenv("RUN_LIVE_TESTS") != "1", reason="Defina RUN_LIVE_TESTS=1 para pipeline real")
     async def test_run_pipeline_real_retorna_dict(self):
         from src.agents.gestor import run_pipeline
 

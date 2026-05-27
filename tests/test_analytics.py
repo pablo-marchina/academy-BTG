@@ -1,6 +1,7 @@
 """Testes para analytics (ML, export, relatorio)."""
-import pytest
 from unittest.mock import patch
+
+import pytest
 
 
 class TestScoreML:

@@ -27,7 +27,26 @@ INDEXADOR_MAP = {
     "SELIC": "selic+", "SELIC+": "selic+",
 }
 
-TOKEN_ENDPOINT = "https://api.anbima.com.br/oauth/access-token"
+TOKEN_ENDPOINT = f"{settings.ANBIMA_BASE_URL}{settings.ANBIMA_OAUTH_URL}"
+
+
+def _extrair_coordenador_meta(item: dict) -> str | None:
+    for chave in ("NomeCoordenador", "Coordenador", "NomeEmissorCoordenadorLider", "Lider"):
+        valor = item.get(chave)
+        if valor:
+            return str(valor)
+    return None
+
+
+def _extrair_volume_meta(item: dict) -> float | None:
+    vn = item.get("ValorNominal")
+    qe = item.get("QuantidadeEmitida")
+    if vn and qe:
+        try:
+            return round(float(vn) * float(qe) / 1_000_000, 2)
+        except (ValueError, TypeError):
+            pass
+    return None
 
 
 class ANBIMACollector(BaseCollector):
@@ -62,7 +81,7 @@ class ANBIMACollector(BaseCollector):
             data_fim = date.today()
 
         ofertas: List[RawOffer] = []
-        for tipo in ("Debentures", "CRI", "CRA", "FII", "FIP"):
+        for tipo in settings.ANBIMA_PRODUCT_TYPES:
             ofertas.extend(await self._fetch_titulos(tipo, data_fim))
 
         if not ofertas:
@@ -106,7 +125,7 @@ class ANBIMACollector(BaseCollector):
             token, expira = await self._refresh_oauth2()
             if token:
                 self._token = token
-                self._token_expira = datetime.now() + timedelta(seconds=expira - 60)
+                self._token_expira = datetime.now() + timedelta(seconds=expira - settings.ANBIMA_TOKEN_EXPIRY_BUFFER)
                 logger.info(f"[ANBIMA] Token renovado (expira em {expira}s)")
                 return self._token
 
@@ -124,7 +143,7 @@ class ANBIMACollector(BaseCollector):
         ).decode()
 
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
+            async with httpx.AsyncClient(timeout=settings.ANBIMA_TOKEN_TIMEOUT) as client:
                 resp = await client.post(
                     TOKEN_ENDPOINT,
                     json={"grant_type": "client_credentials"},
@@ -139,7 +158,7 @@ class ANBIMACollector(BaseCollector):
                     )
                     return "", 0
                 body = resp.json()
-                return body.get("access_token", ""), int(body.get("expires_in", 3600))
+                return body.get("access_token", ""), int(body.get("expires_in", settings.ANBIMA_TOKEN_DEFAULT_EXPIRY))
         except Exception:
             return "", 0
 
@@ -160,8 +179,8 @@ class ANBIMACollector(BaseCollector):
         token = await self._get_token_valido()
         headers = self._auth_headers(token)
 
-        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-            for tentativa in range(2):
+        async with httpx.AsyncClient(timeout=settings.ANBIMA_TIMEOUT, follow_redirects=True) as client:
+            for tentativa in range(settings.HTTP_MAX_RETRIES):
                 resp = await client.get(url, params=params, headers=headers)
                 if resp.status_code == 401 and tentativa == 0:
                     logger.info("[ANBIMA] 401 — forçando refresh de token")
@@ -186,13 +205,26 @@ class ANBIMACollector(BaseCollector):
     # ------------------------------------------------------------------ #
 
     async def _fetch_titulos(self, tipo: str, data_ref: date) -> List[RawOffer]:
-        produto = {"Debentures": "debenture", "CRI": "cri", "CRA": "cra", "FII": "fii", "FIP": "fip"}.get(tipo, tipo.lower())
+        PRODUTO_MAP = {"Debentures": "debenture", "CRI": "cri", "CRA": "cra", "FII": "fii", "FIP": "fip"}
+        produto = PRODUTO_MAP.get(tipo, tipo.lower())
         data = await self._get_auth(
             f"{self.base}/feed/precos-indices/v1/titulos-privados/pu-mtm",
             {"Data": data_ref.strftime("%Y-%m-%d"), "Tipo": tipo},
         )
         ofertas = []
         for item in data.get("Titulos", []):
+            meta = dict(item)
+            coord = _extrair_coordenador_meta(item) or meta.get("NomeEmissorCoordenadorLider")
+            volume = _extrair_volume_meta(item)
+            meta["Duration"] = item.get("Duration")
+            meta["Convexidade"] = item.get("Convexidade")
+            meta["PercentualCDI"] = item.get("PercentualCDI")
+            meta["PrazoDias"] = item.get("Prazo")
+            meta["ValorNominal"] = item.get("ValorNominal")
+            meta["TaxaVenda"] = item.get("TaxaVenda")
+            meta["TaxaIndicativa"] = item.get("TaxaIndicativa")
+            meta["PU_Manha"] = item.get("PU_Manha") or item.get("PU_manha")
+            meta["PU_Tarde"] = item.get("PU_Tarde") or item.get("PU_tarde")
             ofertas.append(RawOffer(
                 codigo     = item.get("CodigoSELIC") or item.get("ISIN") or "",
                 emissor    = item.get("NomeEmissor", ""),
@@ -201,12 +233,12 @@ class ANBIMACollector(BaseCollector):
                 taxa_raw   = str(item.get("TaxaCompra", "")),
                 vencimento = item.get("DataVencimento", ""),
                 rating     = item.get("ClassificacaoRisco"),
-                coordenador= None,
-                volume_mm  = None,
+                coordenador= coord,
+                volume_mm  = volume,
                 data_coleta= datetime.now(),
                 fonte      = "anbima",
                 url_origem = f"{self.base}/feed/precos-indices/v1/titulos-privados/pu-mtm",
-                metadata   = item,
+                metadata   = meta,
             ))
         return ofertas
 

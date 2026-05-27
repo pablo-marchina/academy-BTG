@@ -9,11 +9,6 @@ logger = logging.getLogger(__name__)
 
 
 async def node_detectar_pre_publica(state: PipelineState) -> PipelineState:
-    if state.get("demo", False):
-        state["detectacoes_pre_publica"] = []
-        logger.info("[Detectar] Modo demo — deteccao externa pulada")
-        return state
-
     detectacoes = []
     try:
         from ...collectors.ri_empresas import RICollector
@@ -30,13 +25,13 @@ async def node_detectar_pre_publica(state: PipelineState) -> PipelineState:
 
         for resultado in resultados:
             if isinstance(resultado, Exception):
-                logger.warning(f"[Detectar] Erro: {resultado}")
+                logger.warning("[Detectar] Erro: %s", resultado)
             elif isinstance(resultado, list):
                 detectacoes.extend(resultado)
 
-        logger.info(f"[Detectar] {len(detectacoes)} deteccoes pre-publica")
+        logger.info("[Detectar] %s deteccoes pre-publica", len(detectacoes))
     except Exception as e:
-        logger.warning(f"[Detectar] Erro geral: {e}")
+        logger.warning("[Detectar] Erro geral: %s", e)
 
     state["detectacoes_pre_publica"] = detectacoes
     return state

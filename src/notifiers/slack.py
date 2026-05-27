@@ -3,8 +3,14 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict
 
-from slack_sdk import WebClient
-from slack_sdk.errors import SlackApiError
+try:
+    from slack_sdk import WebClient
+    from slack_sdk.errors import SlackApiError
+except ImportError:  # pragma: no cover - depende do ambiente de notificacao
+    WebClient = None
+
+    class SlackApiError(Exception):
+        pass
 
 from ..config import settings
 
@@ -15,6 +21,9 @@ def enviar_slack(mensagem: str, channel: str = "#btg-inteligencia") -> bool:
     token = settings.SLACK_BOT_TOKEN
     if not token:
         logger.warning("[Slack] Nenhum token Slack configurado")
+        return False
+    if WebClient is None:
+        logger.warning("[Slack] slack-sdk nao instalado")
         return False
 
     try:

@@ -4,12 +4,14 @@ import asyncio
 import hashlib
 import logging
 import re
+import unicodedata
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 import httpx
 
+from ..analytics.produto_map import normalizar_produto as _normalizar_produto
 from ..config import settings
 from ..models.raw import RawDocument, RawOffer
 
@@ -42,13 +44,26 @@ HEADERS = {
 def _parse_brl(valor: str) -> Optional[float]:
     if not valor:
         return None
+    numero = _parse_numero_br(valor)
+    if numero is None or numero == 0:
+        return None
+    return round(numero / 1_000_000, 2)
+
+
+def _parse_numero_br(valor: str) -> Optional[float]:
+    if not valor:
+        return None
     try:
-        v = float(valor.replace(".", "").replace(",", ".").strip())
-        if v == 0:
-            return None
-        return round(v / 1_000_000, 2)
+        return float(str(valor).replace(".", "").replace(",", ".").strip())
     except (ValueError, AttributeError):
         return None
+
+
+def _parse_brl_unitario(valor: str) -> Optional[float]:
+    numero = _parse_numero_br(valor)
+    if numero is None or numero == 0:
+        return None
+    return round(numero, 4)
 
 
 def _extrair_taxa(campos: list) -> str:
@@ -84,6 +99,33 @@ def _extrair_garantia(campos: list) -> str:
         nome = (c.get("campoNome") or "").lower()
         if "garant" in nome:
             return str(c.get("campoValor", ""))
+    return ""
+
+
+def _campos_lista_para_dict(campos) -> dict:
+    if isinstance(campos, dict):
+        return campos
+    resultado = {}
+    for item in campos or []:
+        nome = item.get("campoNome") or item.get("nome") or item.get("campo") or ""
+        valor = item.get("valor") or item.get("campoValor") or ""
+        if nome:
+            resultado[_normalizar_chave(nome)] = valor
+    return resultado
+
+
+def _normalizar_chave(valor: str) -> str:
+    texto = unicodedata.normalize("NFKD", valor.lower())
+    texto = "".join(ch for ch in texto if not unicodedata.combining(ch))
+    texto = re.sub(r"[^a-z0-9]+", "_", texto)
+    return re.sub(r"_+", "_", texto).strip("_")
+
+
+def _get_info(info: dict, *nomes: str) -> str:
+    for nome in nomes:
+        valor = info.get(_normalizar_chave(nome))
+        if valor not in (None, "", [], {}):
+            return str(valor)
     return ""
 
 
@@ -145,9 +187,6 @@ def _parse_date_br(valor: str) -> str:
     if m:
         return f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
     return valor
-
-
-from ..analytics.produto_map import normalizar_produto as _normalizar_produto
 
 
 def _eh_produto_rf(nome_valor_mobiliario: str) -> bool:
@@ -387,6 +426,9 @@ class CVMSRECollector:
 
         coordenador = None
         rating = None
+        preco_oferta = None
+        quantidade_total = None
+        series_info = []
         metadata = {
             "id_requerimento": rid,
             "status": ig.get("status", ""),
@@ -403,32 +445,74 @@ class CVMSRECollector:
         if participantes:
             partes = participantes if isinstance(participantes, list) else participantes.get("registros", [])
             for p in partes:
-                funcao = (p.get("funcao") or "").lower()
+                funcao = (p.get("funcao") or p.get("tipo") or "").lower()
+                nome_participante = p.get("nomeParticipante") or p.get("razaoSocial") or ""
                 if "coordenador" in funcao:
-                    coordenador = p.get("nomeParticipante", "")
+                    coordenador = nome_participante
                 elif "rating" in funcao:
                     rating = p.get("valor", "")
+                elif "emissor" in funcao or "ofertante" in funcao:
+                    metadata.setdefault("cnpj", p.get("cnpjInstituicao") or "")
             metadata["participantes"] = [
-                {"nome": p.get("nomeParticipante", ""), "funcao": p.get("funcao", "")}
-                for p in partes if p.get("nomeParticipante")
+                {
+                    "nome": p.get("nomeParticipante") or p.get("razaoSocial", ""),
+                    "funcao": p.get("funcao") or p.get("tipo", ""),
+                    "cnpj": p.get("cnpjInstituicao", ""),
+                }
+                for p in partes if p.get("nomeParticipante") or p.get("razaoSocial")
             ]
 
         if inf_oferta:
-            if isinstance(inf_oferta, dict):
-                metadata["taxa_final"] = inf_oferta.get("taxaFinal", "")
-                metadata["demanda_total"] = inf_oferta.get("demandaTotal", "")
-                metadata["percentual_colocado"] = inf_oferta.get("percentualColocado", "")
-                metadata["investidores_institucionais"] = inf_oferta.get("qtdeInvestidoresInstitucionais", 0)
-                metadata["investidores_varejo"] = inf_oferta.get("qtdeInvestidoresVarejo", 0)
-                if not taxa:
-                    taxa = inf_oferta.get("taxaFinal", "")
-                if not rating:
-                    rating = inf_oferta.get("rating", "")
-                if not vencimento:
-                    vencimento = _parse_date_br(inf_oferta.get("prazo", ""))
-                if not garantia:
-                    garantia = inf_oferta.get("garantia", "")
-                    metadata["garantias"] = garantia
+            info = _campos_lista_para_dict(inf_oferta)
+            metadata["inf_oferta_campos"] = info
+            for destino, nomes in {
+                "administrador": ("Administrador",),
+                "gestor": ("Gestor",),
+                "escriturador": ("Escriturador",),
+                "custodiante": ("Custodiante",),
+                "destinacao_recursos": ("Destinação dos recursos",),
+                "regime_distribuicao": ("Regime de distribuição",),
+                "mercado_negociacao": ("Mercado de negociação",),
+                "emissao_numero": ("Emissão nº",),
+                "data_deliberacao": ("Data da deliberação que aprovou a oferta",),
+                "publico_alvo": ("Público-alvo", "Público alvo"),
+            }.items():
+                valor = _get_info(info, *nomes)
+                if valor:
+                    metadata[destino] = valor
+            metadata["taxa_final"] = _get_info(info, "taxaFinal", "Taxa final", "Remuneração", "Rentabilidade")
+            metadata["demanda_total"] = _get_info(info, "demandaTotal", "Demanda total")
+            metadata["percentual_colocado"] = _get_info(info, "percentualColocado", "Percentual colocado")
+            if not taxa:
+                taxa = metadata.get("taxa_final", "")
+            if not rating:
+                rating = _get_info(info, "rating", "Classificação de risco")
+            if not vencimento:
+                vencimento = _parse_date_br(_get_info(info, "prazo", "vencimento"))
+            if not garantia:
+                garantia = _get_info(info, "garantia")
+                metadata["garantias"] = garantia
+
+        for g in grupos:
+            for s in g.get("series") or []:
+                lote = (s.get("loteInicial") or {}).get("loteBase") or {}
+                serie = {
+                    "valor_mobiliario": (s.get("loteInicial") or {}).get("valorMobiliario", ""),
+                    "numero_registro": s.get("numeroRegistro", ""),
+                    "quantidade": lote.get("quantidadeAtivos", ""),
+                    "valor_nominal": lote.get("valorNominal", ""),
+                    "valor_total": lote.get("valorTotal", ""),
+                }
+                series_info.append(serie)
+                if preco_oferta is None:
+                    preco_oferta = _parse_brl_unitario(lote.get("valorNominal", ""))
+                quantidade_total = (quantidade_total or 0) + (_parse_numero_br(lote.get("quantidadeAtivos", "")) or 0)
+        if series_info:
+            metadata["series"] = series_info
+        if preco_oferta is not None:
+            metadata["preco_oferta"] = preco_oferta
+        if quantidade_total:
+            metadata["quantidade_total"] = quantidade_total
 
         if cronograma:
             metadata["cronograma"] = cronograma if isinstance(cronograma, dict) else {}
@@ -439,6 +523,7 @@ class CVMSRECollector:
             metadata["distribuicao"] = distribuicao if isinstance(distribuicao, dict) else {}
 
         oferta = RawOffer(
+            id=rid,
             codigo=ig.get("numeroRegistro", "") or rid,
             emissor=emissor or ig.get("nomeTipoRequerimento", ""),
             produto=_normalizar_produto(nome_produto),
@@ -470,7 +555,8 @@ class CVMSRECollector:
             )
             if resp.status_code == 200:
                 docs_data = resp.json()
-                for doc in docs_data.get("registros") or docs_data if isinstance(docs_data, list) else []:
+                registros = docs_data.get("registros", []) if isinstance(docs_data, dict) else docs_data
+                for doc in registros or []:
                     uuid = doc.get("valor") or doc.get("idDocumento") or ""
                     nome = doc.get("nome", "")
                     if not uuid or not nome:
@@ -478,10 +564,13 @@ class CVMSRECollector:
                     url_download = f"{DOWNLOAD_SRE}/{uuid}"
                     caminho = await self._baixar_pdf(client, url_download, rid, nome, sem)
                     documentos.append(RawDocument(
+                        id=f"cvm_sre:{rid}:{uuid}",
+                        oferta_id=rid,
+                        nome_arquivo=nome,
                         url=url_download,
                         caminho_local=caminho,
                         tipo="documento_emissao",
-                        emissor="",
+                        emissor=detalhe.get("nomeEmissor", "") or detalhe.get("emissor", ""),
                         codigo_oferta=rid,
                         data_documento=doc.get("data", ""),
                         fonte="cvm_sre",
@@ -499,10 +588,13 @@ class CVMSRECollector:
             url_download = f"{DOWNLOAD_SRE}/{uuid}"
             caminho = await self._baixar_pdf(client, url_download, rid, nome, sem)
             documentos.append(RawDocument(
+                id=f"cvm_sre:{rid}:{uuid}",
+                oferta_id=rid,
+                nome_arquivo=nome,
                 url=url_download,
                 caminho_local=caminho,
                 tipo="documento_emissao",
-                emissor="",
+                emissor=detalhe.get("nomeEmissor", "") or detalhe.get("emissor", ""),
                 codigo_oferta=rid,
                 data_documento=doc.get("data", ""),
                 fonte="cvm_sre",

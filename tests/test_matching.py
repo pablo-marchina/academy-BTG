@@ -1,5 +1,6 @@
 """Testes do matching perfil x oferta."""
 import pytest
+
 from src.analytics.matching import (
     PerfilInvestidor,
     calcular_match,

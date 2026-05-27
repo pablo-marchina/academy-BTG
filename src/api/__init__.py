@@ -1,8 +1,9 @@
+import importlib
+
+
 def __getattr__(name):
     if name == "auth":
-        from . import auth
-
-        return auth
+        return importlib.import_module(".auth", __name__)
     raise AttributeError(name)
 
 

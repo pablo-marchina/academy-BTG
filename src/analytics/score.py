@@ -3,6 +3,8 @@
 import logging
 from typing import Any, Dict, Optional
 
+from .produto_map import LIQUIDEZ_POR_PRODUTO as PRODUTO_PESO_LIQUIDEZ
+
 logger = logging.getLogger(__name__)
 
 PESOS = {
@@ -39,15 +41,13 @@ GARANTIA_PONTOS = {
     "": 20,
 }
 
-from .produto_map import LIQUIDEZ_POR_PRODUTO as PRODUTO_PESO_LIQUIDEZ
-
 AGENCIA_PESO = {
     "s&p": 1.0, "standard & poor": 1.0, "moody": 0.95, "moody's": 0.95,
     "fitch": 0.95, "liberum": 0.85, "austin": 0.80,
 }
 
 COORDENADOR_PESO = {
-    "btg": 100, "xp": 95, "itaÃº": 90, "bradesco": 85,
+    "btg": 100, "xp": 95, "itau": 90, "bradesco": 85,
     "santander": 80, "genial": 70,
 }
 
@@ -65,8 +65,42 @@ PESOS_FII = {
 }
 
 
+def _meta(oferta: Dict[str, Any]) -> dict:
+    return oferta.get("metadata", {}) or {}
+
+
+def _has_value(oferta: Dict[str, Any], key: str) -> bool:
+    meta = _meta(oferta)
+    return oferta.get(key) not in (None, "", [], {}) or meta.get(key) not in (None, "", [], {})
+
+
+def _operacional_pts(oferta: Dict[str, Any], campos: list[str]) -> float:
+    if not campos:
+        return 0.0
+    preenchidos = sum(1 for campo in campos if _has_value(oferta, campo))
+    return round(preenchidos / len(campos) * 100, 2)
+
+
+def _derivados_meta(oferta: Dict[str, Any]) -> dict:
+    meta = _meta(oferta)
+    derivados = meta.get("derivados") if isinstance(meta.get("derivados"), dict) else {}
+    return derivados
+
+
+def _dados_derivados_pts(oferta: Dict[str, Any]) -> float:
+    derivados = _derivados_meta(oferta)
+    if not derivados:
+        return 0.0
+    confiancas = [
+        float(info.get("derivation_confidence") or 0)
+        for info in derivados.values()
+        if isinstance(info, dict)
+    ]
+    return round((sum(confiancas) / len(confiancas)) * 100, 2) if confiancas else 0.0
+
+
 def _float_from(oferta: Dict[str, Any], *keys: str) -> Optional[float]:
-    meta = oferta.get("metadata", {}) or {}
+    meta = _meta(oferta)
     for key in keys:
         value = oferta.get(key)
         if value in (None, ""):
@@ -89,8 +123,14 @@ def _score_faixa(valor: Optional[float], faixas: list[tuple[float, float]], defa
     return 0
 
 
+def _percentual_para_pontos(valor: Optional[float]) -> Optional[float]:
+    if valor is None:
+        return None
+    return valor * 100 if 0 < valor <= 1 else valor
+
+
 def calcular_score_fii(oferta: Dict[str, Any]) -> Dict[str, Any]:
-    dy = _float_from(oferta, "dividend_yield", "dy", "yield")
+    dy = _percentual_para_pontos(_float_from(oferta, "dividend_yield", "dy", "yield"))
     p_vp = _float_from(oferta, "p_vp", "pvp")
     patrimonio = _float_from(oferta, "patrimonio_mm", "patrimonio")
     liquidez = _float_from(oferta, "liquidez_diaria_mm", "liquidez_mm")
@@ -120,11 +160,15 @@ def calcular_score_fii(oferta: Dict[str, Any]) -> Dict[str, Any]:
     tamanho_pts = _score_faixa(patrimonio, [(3000, 100), (1500, 85), (750, 70), (300, 50), (100, 30)], default=45)
     liquidez_pts = _score_faixa(liquidez, [(10, 100), (5, 85), (2, 65), (1, 45), (0.2, 25)], default=40)
 
-    meta = oferta.get("metadata", {}) or {}
+    meta = _meta(oferta)
     prazo_reserva_dias = oferta.get("prazo_reserva_dias") or meta.get("prazo_reserva_dias")
     prazo_reserva_pts = _score_faixa(prazo_reserva_dias, [(21, 100), (14, 80), (7, 60), (3, 35), (1, 20)], default=50)
 
-    gestor_pts = 75 if oferta.get("gestor") or meta.get("gestor") else 45
+    operacional_pts = _operacional_pts(
+        oferta,
+        ["cnpj", "gestor", "administrador", "custodiante", "escriturador", "documentos_vinculados"],
+    )
+    gestor_pts = max(45, 55 + operacional_pts * 0.35) if oferta.get("gestor") or meta.get("gestor") else 45
     coordenador = oferta.get("coordenador", "") or ""
     origem_pts = 50
     for chave, pts in COORDENADOR_PESO.items():
@@ -134,7 +178,9 @@ def calcular_score_fii(oferta: Dict[str, Any]) -> Dict[str, Any]:
 
     campos_criticos = [dy, p_vp, patrimonio, liquidez, preco_oferta or preco_tela]
     preenchidos = sum(v is not None for v in campos_criticos)
-    qualidade_pts = preenchidos / len(campos_criticos) * 100
+    qualidade_financeira_pts = preenchidos / len(campos_criticos) * 100
+    dados_derivados_pts = _dados_derivados_pts(oferta)
+    qualidade_pts = round(qualidade_financeira_pts * 0.68 + operacional_pts * 0.22 + dados_derivados_pts * 0.10, 2)
 
     score_total = (
         yield_pts * PESOS_FII["yield"]
@@ -148,9 +194,16 @@ def calcular_score_fii(oferta: Dict[str, Any]) -> Dict[str, Any]:
         + qualidade_pts * PESOS_FII["qualidade"]
     )
 
-    confidence = max(0.0, min(1.0, 0.35 + preenchidos * 0.12 + (0.1 if oferta.get("codigo") else 0)))
+    confidence = max(
+        0.0,
+        min(1.0, 0.35 + preenchidos * 0.12 + operacional_pts * 0.0015 + (0.1 if oferta.get("codigo") else 0)),
+    )
     if preenchidos < 2:
         score_total = min(score_total, 45)
+    derivados = _derivados_meta(oferta)
+    if derivados and preenchidos >= 2:
+        confidence -= min(0.12, len(derivados) * 0.01)
+        confidence = min(1.0, max(0.0, confidence))
 
     decomposicao = {
         "yield": round(yield_pts * PESOS_FII["yield"], 1),
@@ -162,6 +215,8 @@ def calcular_score_fii(oferta: Dict[str, Any]) -> Dict[str, Any]:
         "gestor": round(gestor_pts * PESOS_FII["gestor"], 1),
         "origem": round(origem_pts * PESOS_FII["origem"], 1),
         "qualidade": round(qualidade_pts * PESOS_FII["qualidade"], 1),
+        "qualidade_operacional": round(operacional_pts, 1),
+        "dados_derivados": round(dados_derivados_pts, 1),
     }
 
     return {
@@ -194,6 +249,7 @@ def calcular_score_fii(oferta: Dict[str, Any]) -> Dict[str, Any]:
             "liquidez_diaria_mm": liquidez,
             "desconto_premio_tela_pct": desconto,
         },
+        "derivados_usados": sorted(_derivados_meta(oferta).keys()),
     }
 
 
@@ -293,7 +349,7 @@ def calcular_score(
                 timing_pts = 50
             else:
                 timing_pts = 30
-        if "acomodaÃ§Ã£o" in regime or "afrouxamento" in regime:
+        if "acomodacao" in regime or "afrouxamento" in regime:
             timing_pts = min(timing_pts + 15, 100)
         elif "aperto" in regime:
             timing_pts = max(timing_pts - 10, 0)
@@ -306,6 +362,21 @@ def calcular_score(
             break
 
     complexidade_pts = 80.0
+    dados_operacionais_pts = _operacional_pts(
+        oferta,
+        [
+            "cnpj",
+            "coordenador",
+            "administrador",
+            "gestor",
+            "custodiante",
+            "escriturador",
+            "documentos_vinculados",
+            "regime_distribuicao",
+            "mercado_negociacao",
+        ],
+    )
+    dados_derivados_pts = _dados_derivados_pts(oferta)
     erro_count = len(oferta.get("erros", [])) if isinstance(oferta.get("erros"), list) else 0
     if not taxa_observada:
         complexidade_pts = 25
@@ -313,6 +384,7 @@ def calcular_score(
         complexidade_pts = 40
     elif erro_count > 1:
         complexidade_pts = 60
+    complexidade_pts = max(complexidade_pts, min(85.0, dados_operacionais_pts * 0.8 + dados_derivados_pts * 0.2))
 
     volume_mm = oferta.get("volume_mm")
     if volume_mm is not None:
@@ -331,7 +403,9 @@ def calcular_score(
     else:
         volume_pts = 50
 
-    issuer_presenca_pts = oferta.get("issuer_presenca_pts", 50)
+    issuer_presenca_pts = oferta.get("issuer_presenca_pts")
+    if issuer_presenca_pts is None:
+        issuer_presenca_pts = 50
 
     lastro_pts = 30
     if "real" in garantia.lower():
@@ -340,7 +414,8 @@ def calcular_score(
         lastro_pts = 70
     elif garantia.strip():
         lastro_pts = 50
-    lastro_pts = oferta.get("lastro_pts", lastro_pts)
+    if oferta.get("lastro_pts") is not None:
+        lastro_pts = oferta["lastro_pts"]
 
     prazo_meses = oferta.get("prazo_meses")
     if normalizado:
@@ -359,9 +434,11 @@ def calcular_score(
         else:
             duration_pts = 50
     else:
-        duration_pts = 50
+        duration_pts = oferta.get("duration_pts")
+        if duration_pts is None:
+            duration_pts = 50
 
-    meta = oferta.get("metadata", {}) or {}
+    meta = _meta(oferta)
     prazo_reserva_dias = oferta.get("prazo_reserva_dias") or meta.get("prazo_reserva_dias")
     if prazo_reserva_dias is not None:
         if prazo_reserva_dias >= 30:
@@ -377,7 +454,9 @@ def calcular_score(
         else:
             prazo_reserva_pts = 0
     else:
-        prazo_reserva_pts = oferta.get("prazo_reserva_pts", 50)
+        prazo_reserva_pts = oferta.get("prazo_reserva_pts")
+        if prazo_reserva_pts is None:
+            prazo_reserva_pts = 50
 
     score_total = (
         premio_curva * PESOS["premio_curva"]
@@ -411,11 +490,19 @@ def calcular_score(
         confidence_score -= 0.10
     if not oferta.get("coordenador"):
         confidence_score -= 0.05
+    if dados_operacionais_pts >= 70:
+        confidence_score += 0.08
+    elif dados_operacionais_pts >= 40:
+        confidence_score += 0.04
+    if dados_derivados_pts > 0:
+        confidence_score += min(0.06, dados_derivados_pts / 1000)
+        if not taxa_observada:
+            confidence_score -= 0.05
     if erro_count > 0:
         confidence_score -= 0.1 * min(erro_count, 5)
-    confidence_score = max(0.0, confidence_score)
+    confidence_score = min(1.0, max(0.0, confidence_score))
 
-    # PenalizaÃ§Ãµes severas no score total
+    # Penalizacoes severas no score total
     if not taxa_observada or is_taxa_estimada:
         score_total = min(score_total, 25.0)
     if not oferta.get("vencimento"):
@@ -435,6 +522,8 @@ def calcular_score(
         "timing": round(timing_pts * PESOS["timing"], 1),
         "origem": round(origem_pts * PESOS["origem"], 1),
         "complexidade": round(complexidade_pts * PESOS["complexidade"], 1),
+        "dados_operacionais": round(dados_operacionais_pts, 1),
+        "dados_derivados": round(dados_derivados_pts, 1),
         "prazo_reserva": round(prazo_reserva_pts * PESOS["prazo_reserva"], 1),
         "rating_agencia": round(rating_agencia_pts * PESOS["rating_agencia"], 1),
     }
@@ -467,4 +556,5 @@ def calcular_score(
         "spread_bps": spread,
         "rating": rating_str,
         "taxa_observada": taxa_observada,
+        "derivados_usados": sorted(_derivados_meta(oferta).keys()),
     }

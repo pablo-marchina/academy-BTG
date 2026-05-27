@@ -1,12 +1,14 @@
 """Testes para o coletor BCB."""
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
-from unittest.mock import patch, AsyncMock, MagicMock
 
 
 class TestBCB:
     def test_helpers_ultimo(self):
-        from src.collectors.bcb_collector import BCBCollector
         import pandas as pd
+
+        from src.collectors.bcb_collector import BCBCollector
         c = BCBCollector()
         series = {"selic_meta": pd.Series([14.25, 14.50])}
         assert c._ultimo(series, "selic_meta") == 14.50
@@ -17,16 +19,18 @@ class TestBCB:
         assert c._ultimo({}, "nada") == 0.0
 
     def test_acum12m(self):
-        from src.collectors.bcb_collector import BCBCollector
         import pandas as pd
+
+        from src.collectors.bcb_collector import BCBCollector
         c = BCBCollector()
         series = {"ipca_mensal": pd.Series([0.5] * 12)}
         result = c._acum12m(series, "ipca_mensal")
         assert result > 6.0
 
     def test_regime(self):
-        from src.collectors.bcb_collector import BCBCollector
         import pandas as pd
+
+        from src.collectors.bcb_collector import BCBCollector
         c = BCBCollector()
 
         series_subindo = {"selic_meta": pd.Series([14.50, 14.50, 14.50])}
@@ -45,9 +49,10 @@ class TestBCB:
 
     @pytest.mark.asyncio
     async def test_collect_macro(self):
-        from src.collectors.bcb_collector import BCBCollector
-        import pandas as pd
         import numpy as np
+        import pandas as pd
+
+        from src.collectors.bcb_collector import BCBCollector
         c = BCBCollector()
 
         with patch("src.collectors.bcb_collector.sgs.get") as mock_sgs:

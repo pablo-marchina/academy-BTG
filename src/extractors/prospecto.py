@@ -18,7 +18,7 @@ def extrair_texto_pdf(caminho: str, max_paginas: int = 50) -> Tuple[str, int, in
 
         doc = fitz.open(str(caminho))
         total = len(doc)
-        paginas_ler = min(total, max_paginas)
+        paginas_ler = total if max_paginas <= 0 else min(total, max_paginas)
         partes = []
         for i in range(paginas_ler):
             texto = doc[i].get_text()
@@ -38,7 +38,7 @@ def extrair_texto_pdf(caminho: str, max_paginas: int = 50) -> Tuple[str, int, in
 
         with pdfplumber.open(str(caminho)) as pdf:
             total = len(pdf.pages)
-            paginas_ler = min(total, max_paginas)
+            paginas_ler = total if max_paginas <= 0 else min(total, max_paginas)
             partes = []
             for i in range(paginas_ler):
                 texto = pdf.pages[i].extract_text() or ""
@@ -63,7 +63,7 @@ def extrair_paginas_pdf(caminho: str, max_paginas: int = 50) -> Tuple[List[dict]
 
         doc = fitz.open(str(caminho))
         total = len(doc)
-        paginas_ler = min(total, max_paginas)
+        paginas_ler = total if max_paginas <= 0 else min(total, max_paginas)
         paginas = []
         for i in range(paginas_ler):
             texto = doc[i].get_text() or ""
@@ -79,7 +79,7 @@ def extrair_paginas_pdf(caminho: str, max_paginas: int = 50) -> Tuple[List[dict]
 
         with pdfplumber.open(str(caminho)) as pdf:
             total = len(pdf.pages)
-            paginas_ler = min(total, max_paginas)
+            paginas_ler = total if max_paginas <= 0 else min(total, max_paginas)
             paginas = []
             for i in range(paginas_ler):
                 texto = pdf.pages[i].extract_text() or ""

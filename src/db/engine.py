@@ -18,7 +18,7 @@ _connect_args = {}
 if DATABASE_URL.startswith("sqlite"):
     _connect_args["check_same_thread"] = False
 
-engine = create_engine(DATABASE_URL, connect_args=_connect_args, echo=False, pool_pre_ping=True)
+engine = create_engine(DATABASE_URL, connect_args=_connect_args, echo=settings.DB_ECHO, pool_pre_ping=settings.DB_POOL_PRE_PING)
 
 
 @event.listens_for(engine, "connect")
@@ -75,6 +75,38 @@ def _migrar_colunas(engine):
             ("preco_tela", sa.Float),
             ("liquidez_diaria_mm", sa.Float),
             ("desconto_premio_tela_pct", sa.Float),
+            ("cnpj", sa.String),
+            ("cnpj_emissor", sa.String),
+            ("cnpj_fundo", sa.String),
+            ("razao_social_cnpj", sa.String),
+            ("nome_fantasia", sa.String),
+            ("data_emissao", sa.String),
+            ("data_registro", sa.String),
+            ("tipo_oferta", sa.String),
+            ("garantias", sa.String),
+            ("quantidade_total", sa.String),
+            ("municipio", sa.String),
+            ("uf", sa.String),
+            ("natureza_juridica", sa.String),
+            ("cnae_fiscal_descricao", sa.String),
+            ("situacao_cadastral", sa.String),
+            ("data_inicio_atividade", sa.String),
+            ("endereco", sa.String),
+            ("regime_distribuicao", sa.String),
+            ("mercado_negociacao", sa.String),
+            ("prazo_reserva_dias", sa.Integer),
+            ("destinacao_recursos", sa.String),
+            ("id_requerimento", sa.String),
+            ("porte", sa.String),
+            ("capital_social", sa.Float),
+            ("data_situacao_cadastral", sa.String),
+            ("cep", sa.String),
+            ("especie", sa.String),
+            ("forma", sa.String),
+            ("prazo_dias", sa.String),
+            ("staleness_score", sa.Float),
+            ("consistency_score", sa.Float),
+            ("completeness_score", sa.Float),
         ],
         "score_logs": [
             ("volume_pts", sa.Float),
@@ -82,6 +114,18 @@ def _migrar_colunas(engine):
             ("issuer_presenca_pts", sa.Float),
             ("prazo_reserva_pts", sa.Float),
             ("duration_pts", sa.Float),
+        ],
+        "macro_diaria": [
+            ("di_overnight", sa.Float),
+            ("inpc_12m", sa.Float),
+            ("igp_di_12m", sa.Float),
+            ("ipc_fipe", sa.Float),
+            ("selic_acumulada_12m", sa.Float),
+            ("producao_industrial", sa.Float),
+            ("taxa_desemprego", sa.Float),
+            ("divida_liquida_sgp", sa.Float),
+            ("resultado_primario", sa.Float),
+            ("controle_credito", sa.Float),
         ],
     }
     for tabela, colunas in migracoes.items():
