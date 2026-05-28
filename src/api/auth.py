@@ -6,7 +6,7 @@ import os
 import secrets
 from pathlib import Path
 
-from fastapi import HTTPException, Request, Security
+from fastapi import HTTPException, Security
 
 logger = logging.getLogger(__name__)
 from typing import Optional, Set
@@ -45,8 +45,8 @@ def _carregar_chaves():
         chaves.add(default_key)
         API_KEYS_FILE.parent.mkdir(parents=True, exist_ok=True)
         API_KEYS_FILE.write_text(json.dumps([default_key], indent=2))
-        print(f"[Auth] API Key gerada e salva em {API_KEYS_FILE}: {default_key}")
-        print(f"[Auth] Defina API_KEYS no .env ou edite {API_KEYS_FILE} para adicionar chaves")
+        logger.warning("[Auth] API key gerada e salva em %s", API_KEYS_FILE)
+        logger.info("[Auth] Defina API_KEYS no .env ou edite %s para adicionar chaves", API_KEYS_FILE)
 
     return chaves
 

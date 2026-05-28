@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime
 from urllib.parse import unquote
 from typing import List, Optional
 
@@ -27,6 +27,7 @@ from .schemas import (
     HealthResponse,
     MacroResponse,
     MatchResponse,
+    Oferta360Response,
     OfertaResponse,
     PipelineRunResponse,
     StatsResponse,
@@ -38,7 +39,19 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    try:
+        from ..collectors.scheduler import iniciar_scheduler
+        iniciar_scheduler()
+        logger.info("[App] Scheduler de coleta automatica iniciado")
+    except Exception as e:
+        logger.warning("[App] Scheduler nao pode ser iniciado: %s", e)
     yield
+    try:
+        from ..collectors.scheduler import parar_scheduler
+        parar_scheduler()
+        logger.info("[App] Scheduler parado")
+    except Exception as e:
+        logger.warning("[App] Erro ao parar scheduler: %s", e)
 
 
 app = FastAPI(
@@ -65,9 +78,9 @@ def _qualidade_dados(o: Oferta) -> str:
         return "baixa"
     if conf is None:
         return "media"
-    if conf < 0.55:
+    if conf < 55:
         return "baixa"
-    if conf < 0.8:
+    if conf < 80:
         return "media"
     return "alta"
 
@@ -80,12 +93,24 @@ def _oferta_response(o: Oferta, db: Session | None = None) -> OfertaResponse:
     meta = o.metadata_json if isinstance(o.metadata_json, dict) else {}
     derivados = meta.get("derivados") if isinstance(meta.get("derivados"), dict) else {}
     metricas = meta.get("metricas_derivados") or metricas_derivados(meta)
+    prazo_str = _texto(getattr(o, "vencimento", None))
+    data_inicio_str = _texto(getattr(o, "data_emissao", None))
+    urgencia = None
+    if prazo_str:
+        try:
+            venc = datetime.strptime(prazo_str.split("T")[0], "%Y-%m-%d") if "T" in prazo_str else datetime.strptime(prazo_str, "%Y-%m-%d")
+            dias_restantes = (venc - datetime.now()).days
+            urgencia = "Alta" if dias_restantes < 90 else ("Media" if dias_restantes < 365 else "Baixa")
+        except (ValueError, TypeError):
+            pass
+
     return OfertaResponse(
         codigo=o.codigo or "", emissor=o.emissor or "", produto=normalizar_produto(o.produto or ""),
         indexador=o.indexador or "", taxa_raw=o.taxa_raw or "", rating=o.rating,
+        urgencia=urgencia, prazo=prazo_str, data_inicio=data_inicio_str,
         coordenador=o.coordenador, score=o.score_atratividade,
         score_confianca=o.score_confianca, qualidade_dados=_qualidade_dados(o),
-        taxa_observada=bool(o.taxa_raw),
+        taxa_observada=not getattr(o, 'is_taxa_estimada', False),
         spread_bps=o.spread_curva_bps, volume_mm=o.volume_mm,
         vencimento=o.vencimento or "", fonte=o.fonte,
         taxa_cdi=o.taxa_cdi, taxa_ipca=o.taxa_ipca, taxa_pre=o.taxa_pre,
@@ -229,7 +254,24 @@ def health(db: Session = Depends(get_session)):
         db.execute(text("SELECT 1"))
     except Exception:
         db_status = "unhealthy"
-    return HealthResponse(status="ok", version="0.6.0", database=db_status)
+
+    ultima_coleta = None
+    try:
+        from ..db.models import PipelineRun
+        ultimo = db.query(PipelineRun).order_by(PipelineRun.criado_em.desc()).first()
+        if ultimo and ultimo.criado_em:
+            ultima_coleta = ultimo.criado_em.isoformat() if hasattr(ultimo.criado_em, 'isoformat') else str(ultimo.criado_em)
+    except Exception:
+        pass
+
+    scheduler_ativo = False
+    try:
+        from ..collectors.scheduler import scheduler
+        scheduler_ativo = scheduler is not None and getattr(scheduler, 'running', False)
+    except Exception:
+        pass
+
+    return HealthResponse(status="ok", version="0.6.0", database=db_status, ultima_coleta=ultima_coleta, scheduler_ativo=scheduler_ativo)
 
 
 @app.get("/metrics")
@@ -269,8 +311,8 @@ def listar_ofertas(
     return [_oferta_response(o) for o in ofertas]
 
 
-@app.get("/ofertas/{codigo}/360")
-@app.get("/ofertas/{codigo:path}/360")
+@app.get("/ofertas/{codigo}/360", response_model=Oferta360Response)
+@app.get("/ofertas/{codigo:path}/360", response_model=Oferta360Response)
 def detalhe_oferta_360(codigo: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
     o = _buscar_oferta(db, codigo)
     if not o:
@@ -282,13 +324,13 @@ def detalhe_oferta_360(codigo: str, db: Session = Depends(get_session), _=Depend
     docs = db.query(Documento).filter(Documento.oferta_id == codigo_real).all()
     evidencias = _dedup_evidencias(db.query(ExtracaoCampo).filter(ExtracaoCampo.oferta_id == codigo_real).all())
 
-    res = _oferta_response(o, db).dict()
-    res["score_log"] = {
+    score_log = {
         "score_total": log.score_total,
         "score_confianca": log.score_confianca,
         "decomposicao": log.decomposicao
     } if log else None
-    res["documentos"] = [
+
+    documentos = [
         {
             "id": d.id,
             "nome_arquivo": d.nome_arquivo,
@@ -300,7 +342,7 @@ def detalhe_oferta_360(codigo: str, db: Session = Depends(get_session), _=Depend
         }
         for d in docs
     ]
-    res["evidencias"] = [
+    evidencias_lista = [
         {
             "campo": e.campo,
             "valor": e.valor,
@@ -313,8 +355,14 @@ def detalhe_oferta_360(codigo: str, db: Session = Depends(get_session), _=Depend
         }
         for e in evidencias
     ]
-    res["metadata_json"] = o.metadata_json
-    return res
+    prospecto = next((d for d in docs if d.tipo == "prospecto" and d.url), None)
+
+    base = _oferta_response(o, db).model_dump()
+    base["score_log"] = score_log
+    base["documentos"] = documentos
+    base["evidencias"] = evidencias_lista
+    base["prospecto_url"] = prospecto.url if prospecto else None
+    return Oferta360Response(**base)
 
 
 @app.get("/ofertas/{codigo}/evidencias")
@@ -674,7 +722,17 @@ def stats(db: Session = Depends(get_session), _=Depends(verificar_api_key)):
         Oferta.score_atratividade
     ).all()
     media_score = sum(m[0] for m in media) / len(media) if media else 0
-    return StatsResponse(total_ofertas=total, com_score=com_score, score_medio=round(media_score, 1))
+
+    ultima_coleta = None
+    try:
+        from ..db.models import PipelineRun
+        ultimo = db.query(PipelineRun).order_by(PipelineRun.criado_em.desc()).first()
+        if ultimo and ultimo.criado_em:
+            ultima_coleta = ultimo.criado_em.isoformat() if hasattr(ultimo.criado_em, 'isoformat') else str(ultimo.criado_em)
+    except Exception:
+        pass
+
+    return StatsResponse(total_ofertas=total, com_score=com_score, score_medio=round(media_score, 1), ultima_coleta=ultima_coleta)
 
 
 @app.post("/ml/treinar")
@@ -750,6 +808,47 @@ def ml_explicar(codigo: str, db: Session = Depends(get_session), _=Depends(verif
         "volume_mm": o.volume_mm, "produto": o.produto,
     }
     return explicar_xgboost(oferta_dict)
+
+
+@app.get("/analytics/score/{codigo:path}/historico")
+def analytics_score_historico(
+    codigo: str,
+    limite: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_session),
+    _=Depends(verificar_api_key),
+):
+    from ..db.models import ScoreLog
+
+    codigo_real = unquote(codigo)
+    logs = db.query(ScoreLog).filter(ScoreLog.oferta_id == codigo_real).order_by(ScoreLog.criado_em.desc()).limit(limite).all()
+    return {
+        "codigo": codigo_real,
+        "total": len(logs),
+        "historico": [
+            {
+                "id": log.id,
+                "score_total": log.score_total,
+                "score_confianca": log.score_confianca,
+                "decomposicao": log.decomposicao,
+                "componentes": {
+                    "premio_curva": log.premio_curva,
+                    "rating_pts": log.rating_pts,
+                    "garantia_pts": log.garantia_pts,
+                    "liquidez_pts": log.liquidez_pts,
+                    "volume_pts": log.volume_pts,
+                    "lastro_pts": log.lastro_pts,
+                    "issuer_presenca_pts": log.issuer_presenca_pts,
+                    "timing_pts": log.timing_pts,
+                    "origem_pts": log.origem_pts,
+                    "complexidade_pts": log.complexidade_pts,
+                    "prazo_reserva_pts": log.prazo_reserva_pts,
+                    "duration_pts": log.duration_pts,
+                },
+                "criado_em": log.criado_em.isoformat() if log.criado_em else None,
+            }
+            for log in logs
+        ],
+    }
 
 
 @app.get("/webhook/whatsapp")
@@ -853,7 +952,8 @@ def offer_xai(codigo: str, db: Session = Depends(get_session), _=Depends(verific
     o = _buscar_oferta(db, codigo)
     if not o:
         raise HTTPException(404, "Oferta nao encontrada")
-    oferta_dict = _oferta_response(o).dict() if hasattr(_oferta_response(o), 'dict') else _oferta_response(o).model_dump()
+    resp = _oferta_response(o)
+    oferta_dict = resp.model_dump()
     oferta_dict["score_atratividade"] = o.score_atratividade
     xai = obter_xai_para_oferta(oferta_dict)
     meta = o.metadata_json if isinstance(o.metadata_json, dict) else {}
@@ -879,10 +979,11 @@ def offer_opportunity(codigo: str, db: Session = Depends(get_session), _=Depends
     o = _buscar_oferta(db, codigo)
     if not o:
         raise HTTPException(404, "Oferta nao encontrada")
-    oferta_dict = _oferta_response(o).dict() if hasattr(_oferta_response(o), 'dict') else _oferta_response(o).model_dump()
+    resp = _oferta_response(o)
+    oferta_dict = resp.model_dump()
     oferta_dict["score_atratividade"] = o.score_atratividade
     oferta_dict["spread_curva_bps"] = o.spread_curva_bps
-    oferta_dict["prazo_meses"] = o.prazo_meses
+    oferta_dict["prazo_meses"] = o.metadata_json.get("prazo_meses") if o.metadata_json else None
     oferta_dict["prazo_reserva_dias"] = o.prazo_reserva_dias
     oportunidade = avaliar_oportunidade(oferta_dict)
     return {
@@ -898,10 +999,11 @@ def offer_anomalias(codigo: str, db: Session = Depends(get_session), _=Depends(v
     o = _buscar_oferta(db, codigo)
     if not o:
         raise HTTPException(404, "Oferta nao encontrada")
-    oferta_dict = _oferta_response(o).dict() if hasattr(_oferta_response(o), 'dict') else _oferta_response(o).model_dump()
+    resp = _oferta_response(o)
+    oferta_dict = resp.model_dump()
     oferta_dict["score_total"] = o.score_atratividade
     oferta_dict["spread_bps"] = o.spread_curva_bps
-    oferta_dict["prazo_meses"] = o.prazo_meses
+    oferta_dict["prazo_meses"] = o.metadata_json.get("prazo_meses") if o.metadata_json else None
     oferta_dict["produto"] = o.produto
     oferta_dict["indexador"] = o.indexador
     oferta_dict["rating"] = o.rating
@@ -909,11 +1011,48 @@ def offer_anomalias(codigo: str, db: Session = Depends(get_session), _=Depends(v
     return {"codigo": o.codigo, "total": len(anomalias), "anomalias": anomalias}
 
 
+@app.get("/analytics/backtest")
+def analytics_backtest(
+    threshold_alto: float = Query(default=70.0, ge=0, le=100),
+    threshold_baixo: float = Query(default=40.0, ge=0, le=100),
+    _=Depends(verificar_api_key),
+):
+    from ..analytics.backtest import backtest_score
+    return backtest_score(threshold_alto=threshold_alto, threshold_baixo=threshold_baixo)
+
+
+@app.post("/analytics/relatorio")
+def analytics_relatorio(
+    tipo: str = Query(default="research", description="Tipo: research ou carteira"),
+    limite: int = Query(default=40, ge=1, le=200),
+    _=Depends(verificar_api_key),
+):
+    if tipo == "research":
+        from ..analytics.relatorio import gerar_relatorio_research
+        caminho = gerar_relatorio_research()
+        return {"status": "ok", "caminho": caminho, "tipo": "research"}
+    return {"status": "erro", "mensagem": "Tipo de relatorio nao suportado: " + tipo}
+
+
+@app.get("/offer/{codigo:path}/sentiment")
+def offer_sentiment(codigo: str, db: Session = Depends(get_session), _=Depends(verificar_api_key)):
+    from ..analytics.sentiment import analisar_sentimento
+    o = _buscar_oferta(db, codigo)
+    if not o:
+        raise HTTPException(404, "Oferta nao encontrada")
+    if not o.emissor:
+        return {"codigo": o.codigo, "emissor": None, "sentimento": None}
+    sentimento = analisar_sentimento(o.emissor)
+    return {"codigo": o.codigo, "emissor": o.emissor, "sentimento": sentimento}
+
+
 @app.get("/macro/calendar")
 def macro_calendar(_=Depends(verificar_api_key)):
     from ..collectors.calendar_macro import obter_calendario_macro
+    from ..collectors.calendar_br import obter_feriados_b3
     eventos = obter_calendario_macro(dias=30)
-    return {"total": len(eventos), "eventos": eventos}
+    feriados = obter_feriados_b3()
+    return {"total": len(eventos), "eventos": eventos, "feriados_b3": feriados}
 
 
 @app.get("/competitive/ofertas-sem-btg")
@@ -938,6 +1077,68 @@ def competitive_taxa_media(indexador: str, _=Depends(verificar_api_key)):
 def competitive_historico_emissor(cnpj: str, _=Depends(verificar_api_key)):
     from ..analytics.competitive_intel import historico_taxa_emissor
     return {"cnpj": cnpj, "ofertas": historico_taxa_emissor(cnpj)}
+
+
+@app.get("/competitive/secundario/{tipo}")
+def competitive_secundario(tipo: str = "cri", _=Depends(verificar_api_key)):
+    from ..collectors.anbima_secundario import obter_taxas_secundario
+    dados = obter_taxas_secundario(tipo=tipo)
+    return {"tipo": tipo, "total": len(dados) if dados else 0, "taxas": dados or []}
+
+
+@app.get("/macro/tesouro")
+def macro_tesouro(_=Depends(verificar_api_key)):
+    from ..collectors.tesouro import coletar_curva_tesouro
+    curvas = coletar_curva_tesouro()
+    return {"total": len(curvas) if curvas else 0, "curvas": curvas or []}
+
+
+@app.get("/market/brapi/{ticker}")
+def market_brapi(ticker: str, _=Depends(verificar_api_key)):
+    from ..collectors.brapi import consultar_indicadores_brapi
+    dados = consultar_indicadores_brapi(ticker)
+    return {"ticker": ticker.upper(), "dados": dados or {}}
+
+
+@app.get("/market/fii/{ticker}")
+async def market_fii(ticker: str, _=Depends(verificar_api_key)):
+    from ..collectors.yahoo_finance import coletar_yahoo_fii
+
+    dados = await coletar_yahoo_fii([ticker])
+    ticker_norm = ticker.strip().upper()
+    quote = dados.get(ticker_norm)
+    if not quote:
+        return {"ticker": ticker_norm, "dados": {}, "fonte": "yahoo_finance"}
+    return {
+        "ticker": ticker_norm,
+        "fonte": quote.fonte,
+        "dados": {
+            "preco": quote.preco,
+            "dividend_yield": quote.dividend_yield,
+            "p_vp": quote.p_vp,
+            "patrimonio_mm": quote.patrimonio_mm,
+            "volume_medio": quote.volume_medio,
+            "market_cap": quote.market_cap,
+            "beta": quote.beta,
+            "dividend_date": quote.dividend_date,
+            "ex_dividend_date": quote.ex_dividend_date,
+            "fifty_two_week_high": quote.fifty_two_week_high,
+            "fifty_two_week_low": quote.fifty_two_week_low,
+            "fifty_day_avg": quote.fifty_day_avg,
+            "two_hundred_day_avg": quote.two_hundred_day_avg,
+            "sector": quote.sector,
+            "industry": quote.industry,
+            "book_value": quote.book_value,
+            "debt_to_equity": quote.debt_to_equity,
+            "return_on_equity": quote.return_on_equity,
+        },
+    }
+
+
+@app.get("/pipeline/scheduler/status")
+def scheduler_status(_=Depends(verificar_api_key)):
+    from ..collectors.scheduler import status_scheduler
+    return status_scheduler()
 
 
 @app.get("/api/v1/alerts")

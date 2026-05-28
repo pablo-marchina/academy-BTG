@@ -236,6 +236,16 @@ def decompor_taxa_rf(
             fonte=f"RSS News + CVM IPE · {sent['qtd_noticias'] + sent['qtd_fatos_relevantes']} docs",
             data_coleta=sent["data_analise"],
         ))
+    else:
+        drivers.append(DriverXAI(
+            nome="Sentimento de Mercado",
+            valor_bps=0,
+            contribuicao_pct=0,
+            confianca="baixa",
+            fonte="RSS News + CVM IPE indisponivel",
+            data_coleta=datetime.now().isoformat(),
+            amostra=0,
+        ))
 
     soma_drivers = sum(d.valor_bps for d in drivers)
     residual = round(taxa_base - soma_drivers, 2)

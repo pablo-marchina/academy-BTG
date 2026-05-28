@@ -1,39 +1,54 @@
-# BTG Intelligence Frontend
+# Frontend - BTG Intelligence
 
-Aplicacao React + TypeScript + Vite para visualizar ofertas, indicadores macro, detalhes 360, qualidade de dados, comparacoes, operacoes de pipeline e consultas ao GraphRAG.
+SPA React 19 + TypeScript + Vite + Recharts.
 
-## Requisitos
+## Estrutura
 
-- Node.js compativel com o `package-lock.json`.
-- API FastAPI rodando em `http://127.0.0.1:8000`.
+```
+src/
+├── api.ts              — Cliente centralizado da API (request, tipos, funcoes)
+├── App.tsx             — Roteamento principal (React Router)
+├── App.css / index.css — Estilos globais
+├── main.tsx            — Entry point
+├── components/         — Componentes reutilizaveis
+│   ├── SeloConfianca.tsx   — Indicador de confianca (alta/media/baixa)
+│   ├── SeloTaxaEstimada.tsx— Badge de taxa observada vs. estimada
+│   ├── VerFonte.tsx        — Tag de fonte de dados com link
+│   └── XAIWaterfall.tsx    — Grafico waterfall de decomposicao XAI
+└── pages/              — Paginas (cada uma e uma rota)
+    ├── ScreenerRF.tsx       — /screener-rf  — Tabela de ofertas RF com filtros
+    ├── RaioX.tsx            — /raio-x/:codigo — Visao 360 de uma oferta
+    └── DashboardMacro.tsx   — /dashboard-macro — Indicadores macroeconomicos
+```
 
-## Comandos
+## Paginas
 
-```powershell
+| Rota | Componente | Descricao |
+|------|-----------|-----------|
+| `/` | App.tsx (Dashboard) | Cockpit com scoreboard, macro, comparar, qualidade, chat |
+| `/screener-rf` | ScreenerRF | Tabela de ofertas de renda fixa com filtros, ordenacao e export CSV |
+| `/raio-x/:codigo` | RaioX | Visao 360 completa: header, waterfall, score, docs, evidencias, FII, anomalias, conflitos |
+| `/dashboard-macro` | DashboardMacro | KPI cards, curva DI, calendario economico, feriados B3 |
+| `/comparar` | App.tsx (ComparePanel) | Comparacao lado a lado de ofertas |
+
+## Fluxo de Dados
+
+1. Cada pagina importa funcoes de `api.ts` (ex.: `fetchOffer360`, `fetchOffers`, `fetchMacro`)
+2. `api.ts` usa `request()` que adiciona `Authorization` header (se `VITE_API_KEY` configurada) e trata erros com `ApiError`
+3. Paginas consomem os tipos exportados (`Offer`, `MacroData`, etc.) — sem duplicacao de interfaces
+
+## Como Adicionar Nova Pagina
+
+1. Criar arquivo em `src/pages/NovaPagina.tsx`
+2. Importar funcoes de `../api`
+3. Adicionar rota em `App.tsx`: `<Route path="/nova-rota" element={<NovaPagina />} />`
+4. Usar tipos de `api.ts` (`Offer`, etc.) — nao redeclarar interfaces locais
+
+## Build
+
+```bash
+cd frontend
 npm ci
-npm run dev
-npm run build
-npm run lint
+npm run build     # saída em dist/
+npm run dev       # dev server com HMR
 ```
-
-Em maquinas sem `npm` global disponivel depois da instalacao:
-
-```powershell
-.\node_modules\.bin\tsc.cmd -b
-.\node_modules\.bin\vite.cmd build
-```
-
-## API local
-
-O Vite encaminha `/api/*` para `http://127.0.0.1:8000`.
-
-O frontend nao usa login, token Bearer ou `VITE_API_KEY`. Tambem nao precisa de `VITE_API_BASE_URL` no desenvolvimento local. Para a entrega local, suba o backend com:
-
-```powershell
-$env:API_AUTH_DISABLED='true'
-.\venv\Scripts\uvicorn.exe src.api.app:app --host 127.0.0.1 --port 8000
-```
-
-## Entrega
-
-Devem ser versionados `src/`, `public/`, configs TypeScript/Vite/ESLint, `package.json` e `package-lock.json`. `node_modules`, `dist`, caches e logs sao artefatos locais ignorados.

@@ -41,3 +41,7 @@ def proximo_dia_util(d: date) -> date:
 
 def is_business_day(d: date | None = None) -> bool:
     return eh_dia_util(d or date.today())
+
+
+def obter_feriados_b3() -> list[str]:
+    return sorted(d.isoformat() for d in FERIADOS_B3_2026)

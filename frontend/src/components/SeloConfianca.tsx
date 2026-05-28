@@ -1,6 +1,7 @@
 interface SeloConfiancaProps {
   confianca?: "alta" | "media" | "baixa";
   label?: string;
+  valorNumerico?: number | null;
 }
 
 const VARIANTES: Record<string, { label: string; mark: string }> = {
@@ -9,7 +10,7 @@ const VARIANTES: Record<string, { label: string; mark: string }> = {
   baixa: { label: "Confiança Baixa", mark: "!" },
 };
 
-export default function SeloConfianca({ confianca = "media", label }: SeloConfiancaProps) {
+export default function SeloConfianca({ confianca = "media", label, valorNumerico }: SeloConfiancaProps) {
   const v = VARIANTES[confianca] || VARIANTES.media;
   return (
     <span
@@ -18,6 +19,9 @@ export default function SeloConfianca({ confianca = "media", label }: SeloConfia
     >
       <span className="trust-chip-mark">{v.mark}</span>
       {label || v.label}
+      {valorNumerico !== null && valorNumerico !== undefined && (
+        <span style={{ marginLeft: 6, fontWeight: 600 }}>{Math.round(valorNumerico)}</span>
+      )}
     </span>
   );
 }

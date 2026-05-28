@@ -40,10 +40,12 @@ import {
 } from 'recharts';
 import {
   ApiError,
+  type HealthResponse,
   type MacroData,
   type Offer,
   type PipelineRun,
   type QualityResponse,
+  type SchedulerStatus,
   fetchAnomalies,
   fetchCompetitive,
   fetchDrift,
@@ -54,6 +56,7 @@ import {
   fetchOffers,
   fetchPipelineHistory,
   fetchQuality,
+  fetchSchedulerStatus,
   fetchStats,
   generateComplements,
   queryGraphRAG,
@@ -120,6 +123,78 @@ function moneyMM(value: unknown) {
   if (typeof value !== 'number') return '-';
   const normalized = value > 1_000_000 ? value / 1_000_000 : value;
   return `R$ ${fmt(normalized, 0)} MM`;
+}
+
+type OperationalSeverity = 'ok' | 'warning' | 'danger';
+
+type OperationalStatus = {
+  severity: OperationalSeverity;
+  title: string;
+  detail: string;
+  latest?: string | null;
+  ageDays?: number | null;
+  ageHours?: number | null;
+};
+
+function parseDateMs(value?: string | null) {
+  if (!value) return null;
+  const ms = new Date(value).getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function daysSince(value?: string | null) {
+  const ms = parseDateMs(value);
+  if (ms === null) return null;
+  return Math.max(0, Math.floor((Date.now() - ms) / (24 * 60 * 60 * 1000)));
+}
+
+function hoursSince(value?: string | null) {
+  const ms = parseDateMs(value);
+  if (ms === null) return null;
+  return Math.max(0, Math.floor((Date.now() - ms) / (60 * 60 * 1000)));
+}
+
+function getOperationalStatus(status: ApiStatus, health: HealthResponse | null, stats: Stats | null): OperationalStatus {
+  if (status === 'offline') {
+    return { severity: 'danger', title: 'API offline', detail: 'Nao foi possivel validar coleta e scheduler.' };
+  }
+  if (!health) {
+    return { severity: 'warning', title: 'Validando operacao', detail: 'Aguardando resposta do health check.' };
+  }
+  const latest = health.ultima_coleta || stats?.ultima_coleta || null;
+  const ageDays = daysSince(latest);
+  const ageHours = hoursSince(latest);
+  if (health.scheduler_ativo === false) {
+    return {
+      severity: 'danger',
+      title: 'Scheduler offline',
+      detail: 'A coleta automatica nao esta rodando; os dados podem estar congelados.',
+      latest,
+      ageDays,
+      ageHours,
+    };
+  }
+  if (!latest) {
+    return { severity: 'warning', title: 'Sem ultima coleta', detail: 'Nenhuma execucao recente do pipeline foi encontrada.', latest: null, ageDays: null, ageHours: null };
+  }
+  if (ageDays !== null && ageDays >= 3) {
+    return { severity: 'danger', title: 'Dados muito antigos', detail: `Ultima coleta ha ${ageDays} dia(s).`, latest, ageDays, ageHours };
+  }
+  if (ageHours !== null && ageHours >= 6) {
+    const idade = ageDays !== null && ageDays >= 1 ? `${ageDays} dia(s)` : `${ageHours}h`;
+    return { severity: 'warning', title: 'Dados antigos', detail: `Ultima coleta ha ${idade}.`, latest, ageDays, ageHours };
+  }
+  return { severity: 'ok', title: 'Coleta monitorada', detail: 'Scheduler ativo e coleta recente.', latest, ageDays, ageHours };
+}
+
+function OperationalBanner({ status }: { status: OperationalStatus }) {
+  if (status.severity === 'ok') return null;
+  return (
+    <div className={`api-banner operational ${status.severity === 'danger' ? 'danger' : 'warning'}`} role="status">
+      <AlertTriangle size={18} />
+      <span><strong>{status.title}.</strong> {status.detail}</span>
+    </div>
+  );
 }
 
 function unique(values: Array<string | null | undefined>) {
@@ -352,6 +427,15 @@ function Offer360Modal({ codigo, onClose }: { codigo: string; onClose: () => voi
                 ['Taxa', offer.taxa_raw], ['Indexador', offer.indexador], ['Rating', offer.rating], ['Score', offer.score],
                 ['Confiança', offer.score_confianca], ['Spread bps', offer.spread_bps], ['Volume MM', offer.volume_mm], ['Vencimento', offer.vencimento],
                 ['Público alvo', offer.publico_alvo], ['Status ciclo', offer.status_ciclo], ['Coordenador', offer.coordenador], ['Cluster', offer.cluster],
+                ['Taxa observada', offer.taxa_observada], ['Taxa estimada', offer.is_taxa_estimada], ['Rating estimado', offer.is_rating_estimado], ['Spread estimado', offer.is_spread_estimado],
+              ]} /></div>
+              <div className="panel-card"><h3>Taxas normalizadas</h3><DetailGrid items={[
+                ['Taxa CDI', offer.taxa_cdi], ['Taxa IPCA', offer.taxa_ipca], ['Taxa pré', offer.taxa_pre], ['Taxa líquida', offer.taxa_liquida],
+                ['Spread bps', offer.spread_bps], ['Indexador', offer.indexador], ['Taxa original', offer.taxa_raw], ['Vencimento', offer.vencimento],
+              ]} /></div>
+              <div className="panel-card"><h3>Score técnico</h3><DetailGrid items={[
+                ['Volume pts', offer.volume_pts], ['Lastro pts', offer.lastro_pts], ['Issuer presença pts', offer.issuer_presenca_pts],
+                ['Reserva pts', offer.prazo_reserva_pts], ['Duration pts', offer.duration_pts], ['Campos derivados', offer.percentual_campos_derivados],
               ]} /></div>
               <div className="panel-card"><h3>FII e mercado</h3><DetailGrid items={[
                 ['Ticker', offer.ticker], ['ISIN', offer.isin], ['Segmento', offer.segmento_fii], ['Gestor', offer.gestor],
@@ -363,6 +447,8 @@ function Offer360Modal({ codigo, onClose }: { codigo: string; onClose: () => voi
                 ['CNPJ', offer.cnpj || offer.cnpj_emissor || offer.cnpj_fundo], ['Razão social', offer.razao_social_cnpj], ['Nome fantasia', offer.nome_fantasia],
                 ['Município', offer.municipio], ['UF', offer.uf], ['Natureza jurídica', offer.natureza_juridica],
                 ['CNAE', offer.cnae_fiscal_descricao], ['Situação cadastral', offer.situacao_cadastral], ['Endereço', offer.endereco],
+                ['Porte', offer.porte], ['Capital social', offer.capital_social], ['Data situação cadastral', offer.data_situacao_cadastral],
+                ['Início atividade', offer.data_inicio_atividade], ['CEP', offer.cep],
               ]} /></div>
               <div className="panel-card"><h3>Distribuição</h3><DetailGrid items={[
                 ['Data emissão', offer.data_emissao], ['Data registro', offer.data_registro], ['Tipo oferta', offer.tipo_oferta],
@@ -383,7 +469,7 @@ function Offer360Modal({ codigo, onClose }: { codigo: string; onClose: () => voi
               <div className="panel-card"><h3>Evidências ({offer.evidencias?.length || 0})</h3>{offer.evidencias?.length ? offer.evidencias.map((ev, idx) => <div className="list-item" key={`${ev.campo}-${idx}`}><b>{ev.campo}</b><span>{ev.valor}</span><small>conf. {fmt(ev.confianca, 2)} · pág. {fmt(ev.pagina)} · {fmt(ev.status_revisao)}</small>{ev.evidencia && <p>{ev.evidencia}</p>}</div>) : <span className="muted">Nenhuma evidência extraída.</span>}</div>
             </section>
             <section className="modal-grid">
-              <div className="panel-card"><h3>Score e derivados</h3><JsonBlock data={{ score_log: offer.score_log, formulas: offer.formulas, insumos: offer.insumos_derivados, derivados: offer.campos_derivados, metricas: offer.metricas_derivados }} /></div>
+              <div className="panel-card"><h3>Score e derivados</h3><JsonBlock data={{ score_log: offer.score_log, formulas: offer.formulas, insumos: offer.insumos_derivados, derivados: offer.campos_derivados, metricas: offer.metricas_derivados, metricas_documentos: offer.metricas_documentos }} /></div>
               <div className="panel-card"><h3>Qualidade, fontes e conflitos</h3><JsonBlock data={{ complementos: offer.complementos, campo_fontes: offer.campo_fontes, fontes_indicadores_fii: offer.fontes_indicadores_fii, fontes_usadas: offer.fontes_usadas, lacunas: offer.lacuna_motivos, conflitos: offer.conflitos }} /></div>
             </section>
             <section className="panel-card full"><h3>Metadata bruta</h3><JsonBlock data={offer.metadata_json} /></section>
@@ -535,7 +621,21 @@ function ChatPanel() {
   );
 }
 
-function OperationsPanel({ history, onRun, onGenerate }: { history: PipelineRun[]; onRun: () => void; onGenerate: () => void }) {
+function OperationsPanel({
+  history,
+  health,
+  schedulerStatus,
+  operationalStatus,
+  onRun,
+  onGenerate,
+}: {
+  history: PipelineRun[];
+  health: HealthResponse | null;
+  schedulerStatus: SchedulerStatus | null;
+  operationalStatus: OperationalStatus;
+  onRun: () => void;
+  onGenerate: () => void;
+}) {
   const [competitive, setCompetitive] = useState<Record<string, unknown> | null>(null);
   const [risk, setRisk] = useState<Record<string, unknown> | null>(null);
 
@@ -558,6 +658,29 @@ function OperationsPanel({ history, onRun, onGenerate }: { history: PipelineRun[
     <div className="panel-stack">
       <div className="chart-grid">
         <div className="panel-card"><h3>Operações</h3><div className="action-row"><button className="primary-btn" onClick={onRun}><Play size={16} /> Executar coleta</button><button onClick={onGenerate}><RefreshCw size={16} /> Gerar complementos</button></div><p className="muted">Ações longas pedem confirmação antes de chamar a API.</p></div>
+        <div className={`panel-card scheduler-card ${operationalStatus.severity}`}>
+          <h3>Scheduler e frescor</h3>
+          <div className="ops-grid">
+            <div><span>Status</span><strong>{health?.scheduler_ativo ? 'ativo' : 'offline'}</strong></div>
+            <div><span>Health</span><strong>{health?.status || '-'}</strong></div>
+            <div><span>Database</span><strong>{health?.database || '-'}</strong></div>
+            <div><span>Última coleta</span><strong>{operationalStatus.latest ? new Date(operationalStatus.latest).toLocaleString('pt-BR') : '-'}</strong></div>
+          </div>
+          <div className={`state-box scheduler-state ${operationalStatus.severity === 'danger' ? 'danger' : ''}`}>
+            <AlertTriangle size={18} />
+            <span><strong>{operationalStatus.title}.</strong> {operationalStatus.detail}</span>
+          </div>
+          {schedulerStatus?.jobs?.length ? (
+            <div className="table-responsive compact">
+              <table className="data-table ops-table">
+                <thead><tr><th>Job</th><th>Nome</th><th>Próxima execução</th></tr></thead>
+                <tbody>{schedulerStatus.jobs.map(job => <tr key={job.id || job.name}><td>{job.id || '-'}</td><td>{job.name || '-'}</td><td>{job.next_run || '-'}</td></tr>)}</tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="muted">Nenhum job ativo reportado pelo scheduler.</p>
+          )}
+        </div>
         <div className="panel-card">
           <h3>Risco, ML e competitivo</h3>
           <div className="ops-grid">
@@ -590,6 +713,8 @@ export default function App() {
   const [macro, setMacro] = useState<MacroData | null>(null);
   const [quality, setQuality] = useState<QualityResponse | null>(null);
   const [history, setHistory] = useState<PipelineRun[]>([]);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatus | null>(null);
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [selectedOffer, setSelectedOffer] = useState<string | null>(null);
   const [busy, setBusy] = useState('');
@@ -598,24 +723,30 @@ export default function App() {
     setApiStatus('checking');
     setError('');
     try {
-      await fetchHealth();
+      const healthData = await fetchHealth();
+      setHealth(healthData);
       const offersData = await fetchOffers('', 1000);
       setOffers(offersData);
       setApiStatus('online');
 
-      const [statsResult, macroResult, historyResult] = await Promise.allSettled([
+      const [statsResult, macroResult, historyResult, schedulerResult] = await Promise.allSettled([
         fetchStats(),
         fetchMacro(),
         fetchPipelineHistory(20),
+        fetchSchedulerStatus(),
       ]);
 
       if (statsResult.status === 'fulfilled') setStats(statsResult.value);
       if (macroResult.status === 'fulfilled') setMacro(macroResult.value);
       if (historyResult.status === 'fulfilled') setHistory(historyResult.value);
+      if (schedulerResult.status === 'fulfilled') setSchedulerStatus(schedulerResult.value);
+      if (schedulerResult.status === 'rejected') setSchedulerStatus(null);
     } catch (e) {
       const message = e instanceof ApiError || e instanceof Error ? e.message : 'Falha ao carregar dados.';
       setError(message);
       setApiStatus('offline');
+      setHealth(null);
+      setSchedulerStatus(null);
     }
   }, []);
 
@@ -668,6 +799,7 @@ export default function App() {
     }
   }
 
+  const operationalStatus = getOperationalStatus(apiStatus, health, stats);
   const title = tabs.find(tab => tab.id === activeTab)?.label || 'Cockpit';
 
   return (
@@ -681,7 +813,13 @@ export default function App() {
           {location.pathname === '/' && tabs.map(tab => { const Icon = tab.icon; return <button className={activeTab === tab.id ? 'active' : ''} key={tab.id} onClick={() => setActiveTab(tab.id)}><Icon size={18} /> {tab.label}</button>; })}
         </nav>
         {location.pathname === '/' && (
-          <div className="sidebar-status"><span className={`dot ${apiStatus}`} /> API {apiStatus === 'online' ? 'online' : 'offline'}</div>
+          <div className="sidebar-status">
+            <span className={`dot ${apiStatus}`} /> API {apiStatus === 'online' ? 'online' : 'offline'}
+            <span className={`dot ${operationalStatus.severity}`} /> {operationalStatus.title}
+            {operationalStatus.latest && (
+              <span className="sidebar-update"> · {new Date(operationalStatus.latest).toLocaleDateString('pt-BR')}</span>
+            )}
+          </div>
         )}
       </aside>
       <main>
@@ -692,6 +830,7 @@ export default function App() {
               <button onClick={loadData}><RefreshCw size={16} /> Recarregar</button>
             </header>
             <ApiStatusBanner status={apiStatus} error={error} onRetry={loadData} />
+            <OperationalBanner status={operationalStatus} />
             {busy && <div className="api-banner"><RefreshCw size={18} /> {busy}</div>}
             {apiStatus === 'offline' ? (
               <ErrorBox message={error} onRetry={loadData} />
@@ -705,7 +844,7 @@ export default function App() {
                   {activeTab === 'comparar' && <ComparePanel offers={filteredOffers} />}
                   {activeTab === 'qualidade' && <QualityPanel quality={quality} onGenerate={handleGenerateComplements} />}
                   {activeTab === 'chat' && <ChatPanel />}
-                  {activeTab === 'operacoes' && <OperationsPanel history={history} onRun={handleRunPipeline} onGenerate={() => handleGenerateComplements()} />}
+                  {activeTab === 'operacoes' && <OperationsPanel history={history} health={health} schedulerStatus={schedulerStatus} operationalStatus={operationalStatus} onRun={handleRunPipeline} onGenerate={() => handleGenerateComplements()} />}
                 </section>
               </div>
             )}
@@ -716,6 +855,13 @@ export default function App() {
             <Route path="/raio-x/:codigo" element={<RaioX />} />
             <Route path="/dashboard-macro" element={<DashboardMacro />} />
             <Route path="/screener-rf" element={<ScreenerRF />} />
+            <Route path="*" element={
+              <div className="panel-stack" style={{ padding: '2rem', textAlign: 'center' }}>
+                <h1>404 - Pagina nao encontrada</h1>
+                <p>A rota <code>{location.pathname}</code> nao existe.</p>
+                <Link to="/" className="text-link">Voltar ao Dashboard</Link>
+              </div>
+            } />
             <Route path="/comparar" element={(
               <div className="panel-stack">
                 <header className="topbar">

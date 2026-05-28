@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.triggers.interval import IntervalTrigger
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from ..config import settings
 
@@ -31,7 +31,7 @@ def _executar_coleta():
     try:
         from ..agents.gestor import run_pipeline
         logger.info("[Scheduler] Iniciando coleta automatica...")
-        resultado = asyncio.run(run_pipeline())
+        resultado = asyncio.run(run_pipeline(force=True))
         logger.info(f"[Scheduler] Coleta concluida: {resultado.get('status', 'ok')}")
     except Exception as e:
         logger.error(f"[Scheduler] Erro na coleta automatica: {e}")
@@ -41,6 +41,36 @@ def _executar_coleta():
         logger.info("[Scheduler] %d alertas competitivos gerados", len(alertas))
     except Exception as e:
         logger.error("[Scheduler] Erro ao gerar alertas: %s", e)
+
+
+def _ultima_coleta() -> datetime | None:
+    try:
+        from ..db.engine import SessionLocal, init_db
+        from ..db.models import PipelineRun
+
+        init_db()
+        session = SessionLocal()
+        try:
+            ultimo = session.query(PipelineRun).order_by(PipelineRun.criado_em.desc()).first()
+            return ultimo.criado_em if ultimo and ultimo.criado_em else None
+        finally:
+            session.close()
+    except Exception as e:
+        logger.warning("[Scheduler] Nao foi possivel verificar ultima coleta: %s", e)
+        return None
+
+
+def precisa_coleta_recuperacao(agora: datetime | None = None) -> bool:
+    if not settings.COLETA_STARTUP_CATCHUP:
+        return False
+    ultima = _ultima_coleta()
+    if ultima is None:
+        return True
+    agora = agora or datetime.now(ultima.tzinfo)
+    if ultima.tzinfo is None and agora.tzinfo is not None:
+        agora = agora.replace(tzinfo=None)
+    idade = agora - ultima
+    return idade >= timedelta(hours=settings.COLETA_MAX_AGE_HOURS)
 
 
 def _executar_backfill():
@@ -71,9 +101,9 @@ def iniciar_scheduler() -> BackgroundScheduler:
 
     scheduler.add_job(
         func=_executar_coleta,
-        trigger=IntervalTrigger(hours=6),
+        trigger=IntervalTrigger(minutes=settings.COLETA_INTERVALO_MINUTOS),
         id="coleta_periodica",
-        name="Coleta periodica a cada 6h",
+        name=f"Coleta periodica a cada {settings.COLETA_INTERVALO_MINUTOS}min",
         replace_existing=True,
     )
 
@@ -86,6 +116,16 @@ def iniciar_scheduler() -> BackgroundScheduler:
     )
 
     scheduler.start()
+    if precisa_coleta_recuperacao():
+        scheduler.add_job(
+            func=_executar_coleta,
+            trigger=DateTrigger(run_date=datetime.now(scheduler.timezone)),
+            id="coleta_recuperacao_startup",
+            name="Coleta imediata de recuperacao por dados antigos",
+            replace_existing=True,
+            max_instances=1,
+        )
+        logger.info("[Scheduler] Coleta de recuperacao agendada por dados antigos")
     logger.info("[Scheduler] Iniciado com sucesso")
     return scheduler
 

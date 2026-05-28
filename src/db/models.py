@@ -16,7 +16,7 @@ class Oferta(Base):
     __tablename__ = "ofertas"
 
     id = Column(String, primary_key=True)
-    codigo = Column(String, unique=True, index=True)
+    codigo = Column(String, unique=True, index=True, nullable=False)
     fonte = Column(String, index=True)
     produto = Column(String, index=True)
     emissor = Column(String, index=True)

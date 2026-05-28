@@ -13,7 +13,9 @@ from ..analytics.produto_map import normalizar_produto as _normalizar_produto_ce
 from ..config import settings
 from ..models.raw import RawDocument, RawOffer
 from .anbima import ANBIMACollector
+from .anbima_secundario import obter_taxas_secundario
 from .bcb_collector import BCBCollector
+from .brapi import cotar_ibovespa, cotar_ticker
 from .calendar_br import eh_dia_util
 from .cnpj_publico import coletar_cnpjs_publicos, enriquecer_ofertas_com_cnpj_publico
 from .cvm import CVMCollector
@@ -26,12 +28,15 @@ from .fii_indicadores import (
     enriquecer_ofertas_fii,
     mesclar_indicadores_fii,
 )
+from .fundamentus import coletar_fii_lote
 from .jina_scraper import JinaScraper
 from .platforms import PlatformCollector
 from .rating_agencies import RatingAgencyCollector
 from .ri_empresas import RICollector
 from .securitizadoras import SecuritizadoraCollector
 from .source_catalog import source_category, source_rank
+from .tesouro import coletar_curva_tesouro
+from .yahoo_finance import coletar_yahoo_fii
 
 logger = logging.getLogger(__name__)
 
@@ -214,11 +219,53 @@ class CollectionPipeline:
                 logger.info("[Complementar/%s] %s evidencias candidatas nao materializadas", nome, len(resultado))
         return ofertas, docs
 
+    async def _run_enriquecimento_mercado(self):
+        indicadores = {}
+        try:
+            from asyncio import to_thread
+            dados = await to_thread(cotar_ibovespa)
+            if dados:
+                indicadores["ibovespa"] = dados
+        except Exception as e:
+            logger.warning("[Mercado] Brapi ibovespa indisponivel: %s", e)
+        try:
+            dados_fii = coletar_fii_lote(["KNRI11", "HGLG11", "XPLG11"])
+            if dados_fii:
+                indicadores["fundamentus_fiis"] = dados_fii
+        except Exception as e:
+            logger.warning("[Mercado] Fundamentus indisponivel: %s", e)
+        try:
+            cota_yahoo = await coletar_yahoo_fii(["KNRI11", "HGLG11", "XPLG11"])
+            if cota_yahoo:
+                indicadores["yahoo_fiis"] = {t: q.__dict__ for t, q in cota_yahoo.items()}
+        except Exception as e:
+            logger.warning("[Mercado] Yahoo Finance indisponivel: %s", e)
+        return indicadores
+
     async def _run_macro(self, data_inicio: date, data_fim: date):
-        return await self.bcb.collect_macro(
+        macro = await self.bcb.collect_macro(
             data_inicio=data_inicio,
             data_fim=data_fim,
         )
+        try:
+            curvas_tesouro = coletar_curva_tesouro()
+            if curvas_tesouro:
+                macro["curva_tesouro"] = curvas_tesouro
+        except Exception as e:
+            logger.warning("[Macro] Curva Tesouro indisponivel: %s", e)
+        try:
+            taxas_secundario = obter_taxas_secundario("cri")
+            if taxas_secundario:
+                macro["taxas_secundario_cri"] = taxas_secundario[:10]
+        except Exception as e:
+            logger.warning("[Macro] Taxas secundario ANBIMA indisponiveis: %s", e)
+        try:
+            taxas_secundario_deb = obter_taxas_secundario("debenture")
+            if taxas_secundario_deb:
+                macro["taxas_secundario_deb"] = taxas_secundario_deb[:10]
+        except Exception as e:
+            logger.warning("[Macro] Taxas debenture ANBIMA indisponiveis: %s", e)
+        return macro
 
     # ------------------------------------------------------------------ #
     # Deduplicação                                                         #

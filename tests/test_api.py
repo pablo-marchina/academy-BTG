@@ -2,6 +2,7 @@
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import text
 
 pytest.importorskip("fastapi")
 
@@ -101,10 +102,12 @@ class TestAPI:
         assert "areas_vazias" in data
         assert "ofertas" in data
 
-    def test_sem_api_key_rejeitado(self):
+    def test_sem_api_key_rejeitado(self, monkeypatch):
         from fastapi.testclient import TestClient
 
         from src.api.app import app
+        monkeypatch.setenv("ENV", "production")
+        monkeypatch.setenv("API_AUTH_DISABLED", "false")
         client = TestClient(app)
         r = client.get("/stats")
         assert r.status_code == 401
@@ -156,6 +159,7 @@ class TestAPI:
         codigo_outro = "API-COMP-FILTRO-2"
         session = SessionLocal()
         try:
+            session.execute(text("PRAGMA foreign_keys=OFF"))
             session.query(Oferta).filter(Oferta.codigo.in_([codigo_alvo, codigo_outro])).delete(synchronize_session=False)
             session.add_all(
                 [
@@ -190,3 +194,57 @@ class TestAPI:
         r = client.post("/graphrag/query", json={"query": "resumo do mercado"}, headers=API_KEY_HEADER)
         assert r.status_code == 200
         assert "resposta" in r.json()
+
+    def test_score_historico_endpoint(self):
+        from fastapi.testclient import TestClient
+
+        from src.api.app import app
+        from src.db.engine import SessionLocal
+        from src.db.models import ScoreLog
+
+        codigo = "API-SCORE-HIST-1"
+        session = SessionLocal()
+        try:
+            session.query(ScoreLog).filter(ScoreLog.oferta_id == codigo).delete()
+            session.add(ScoreLog(oferta_id=codigo, score_total=78.5, score_confianca=0.83, decomposicao={"rating": 12}))
+            session.commit()
+
+            client = TestClient(app)
+            r = client.get(f"/analytics/score/{codigo}/historico", headers=API_KEY_HEADER)
+
+            assert r.status_code == 200
+            data = r.json()
+            assert data["codigo"] == codigo
+            assert data["total"] == 1
+            assert data["historico"][0]["score_total"] == 78.5
+            assert data["historico"][0]["decomposicao"] == {"rating": 12}
+        finally:
+            session.query(ScoreLog).filter(ScoreLog.oferta_id == codigo).delete()
+            session.commit()
+            session.close()
+
+    def test_market_fii_endpoint(self):
+        from fastapi.testclient import TestClient
+
+        from src.api.app import app
+        from src.collectors.yahoo_finance import YahooFIIQuote
+
+        async def fake_coletar(tickers):
+            return {
+                "KNRI11": YahooFIIQuote(
+                    ticker=tickers[0].upper(),
+                    preco=142.5,
+                    dividend_yield=0.091,
+                    p_vp=0.98,
+                )
+            }
+
+        client = TestClient(app)
+        with patch("src.collectors.yahoo_finance.coletar_yahoo_fii", side_effect=fake_coletar):
+            r = client.get("/market/fii/KNRI11", headers=API_KEY_HEADER)
+
+        assert r.status_code == 200
+        data = r.json()
+        assert data["ticker"] == "KNRI11"
+        assert data["fonte"] == "yahoo_finance"
+        assert data["dados"]["preco"] == 142.5

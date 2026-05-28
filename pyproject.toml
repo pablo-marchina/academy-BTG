@@ -31,6 +31,7 @@ dependencies = [
     "pdfplumber>=0.11.0",
     "fastapi>=0.110.0",
     "uvicorn>=0.29.0",
+    "apscheduler>=3.10.4,<4",
     "prometheus-client>=0.20.0",
     "slack-sdk>=3.30.0",
     "openpyxl>=3.1.0",
@@ -47,7 +48,7 @@ btg-api = "uvicorn src.api.app:app"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 asyncio_mode = "auto"
-cache_dir = "C:/tmp/academy-BTG-pytest/.pytest_cache"
+cache_dir = ".pytest_tmp/.pytest_cache"
 filterwarnings = [
     "ignore::DeprecationWarning:asyncio:",
     "ignore::DeprecationWarning:pytest_asyncio:",

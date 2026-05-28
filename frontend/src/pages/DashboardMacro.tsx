@@ -1,60 +1,11 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw, AlertTriangle, TrendingUp, TrendingDown, Minus } from 'lucide-react';
+import { RefreshCw, AlertTriangle } from 'lucide-react';
 import {
   LineChart, Line, CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer,
 } from 'recharts';
-import VerFonte from '../components/VerFonte';
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
-
-interface IndicatorValue {
-  valor: number;
-  variacao: number;
-  data_coleta: string;
-  fonte: string;
-  url_fonte?: string;
-}
-
-interface MacroIndicators {
-  selic?: IndicatorValue;
-  cdi?: IndicatorValue;
-  ipca?: IndicatorValue;
-  igpm?: IndicatorValue;
-  selic_atual?: number | null;
-  ipca_12m?: number | null;
-  igpm_12m?: number | null;
-  data?: string | null;
-  regime_mercado?: string | null;
-  curva_di?: Array<{ prazo: string; taxa: number }> | Record<string, number>;
-}
-
-interface MacroEvent {
-  data: string;
-  indicador: string;
-  expectativa_focus?: number;
-  valor_atual?: number;
-  tipo: string;
-}
-
-interface MacroCalendar {
-  eventos: MacroEvent[];
-  feriados_b3?: string[];
-}
-
-async function apiGet<T>(path: string): Promise<T> {
-  const url = `${API_BASE}${path}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text().catch(() => '')}`);
-  return res.json();
-}
+import { fetchMacro, fetchMacroCalendar, ApiError, type MacroCalendarResponse, type MacroData } from '../api';
 
 type Status = 'loading' | 'error' | 'ready';
-
-function TrendIcon({ variacao }: { variacao: number }) {
-  if (variacao > 0) return <TrendingUp size={18} className="icon-success" />;
-  if (variacao < 0) return <TrendingDown size={18} className="icon-danger" />;
-  return <Minus size={18} className="icon-warning" />;
-}
 
 function formatDate(dateStr: string) {
   return new Date(dateStr + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
@@ -76,27 +27,30 @@ const tipoIcon: Record<string, string> = {
 export default function DashboardMacro() {
   const [status, setStatus] = useState<Status>('loading');
   const [error, setError] = useState('');
-  const [indicators, setIndicators] = useState<MacroIndicators | null>(null);
-  const [calendar, setCalendar] = useState<MacroCalendar | null>(null);
+  const [indicators, setIndicators] = useState<MacroData | null>(null);
+  const [calendar, setCalendar] = useState<MacroCalendarResponse | null>(null);
+  const [calendarWarning, setCalendarWarning] = useState('');
 
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setStatus('loading');
       setError('');
+      setCalendarWarning('');
       Promise.all([
-        apiGet<MacroIndicators>('/macro'),
-        apiGet<MacroCalendar>('/macro/calendar'),
+        fetchMacro(),
+        fetchMacroCalendar(),
       ])
         .then(([indData, calData]) => {
           if (cancelled) return;
           setIndicators(indData);
           setCalendar(calData);
+          setCalendarWarning(calData.invalidos ? `${calData.invalidos} evento(s) macro foram ignorados por formato invalido.` : '');
           setStatus('ready');
         })
         .catch((e) => {
           if (cancelled) return;
-          setError(e instanceof Error ? e.message : 'Falha ao carregar dados macro.');
+          setError(e instanceof ApiError ? e.message : (e instanceof Error ? e.message : 'Falha ao carregar dados macro.'));
           setStatus('error');
         });
     }, 0);
@@ -128,11 +82,11 @@ export default function DashboardMacro() {
 
   const indicatorEntries = indicators
     ? [
-        { key: 'SELIC', data: indicators.selic || { valor: Number(indicators.selic_atual || 0), variacao: 0, data_coleta: indicators.data || '', fonte: 'Macro local' } },
-        { key: 'IPCA 12M', data: indicators.ipca || { valor: Number(indicators.ipca_12m || 0), variacao: 0, data_coleta: indicators.data || '', fonte: 'Macro local' } },
-        { key: 'IGP-M 12M', data: indicators.igpm || { valor: Number(indicators.igpm_12m || 0), variacao: 0, data_coleta: indicators.data || '', fonte: 'Macro local' } },
-        { key: 'REGIME', data: { valor: 0, variacao: 0, data_coleta: indicators.data || '', fonte: indicators.regime_mercado || 'n/d' } },
-      ].filter(({ data }) => data.valor || data.fonte !== 'Macro local')
+        { key: 'SELIC', valor: indicators.selic_atual, data_coleta: indicators.data },
+        { key: 'IPCA 12M', valor: indicators.ipca_12m, data_coleta: indicators.data },
+        { key: 'IGP-M 12M', valor: indicators.igpm_12m, data_coleta: indicators.data },
+        { key: 'REGIME', valor: null, label: indicators.regime_mercado || 'n/d', data_coleta: indicators.data },
+      ].filter(({ valor, label }) => valor !== null && valor !== undefined || label)
     : [];
 
   const curveData = Array.isArray(indicators?.curva_di)
@@ -155,17 +109,15 @@ export default function DashboardMacro() {
 
       {/* KPI Cards */}
       <div className="kpi-grid macro">
-        {indicatorEntries.map(({ key, data }) => (
+        {indicatorEntries.map(({ key, valor, label, data_coleta }) => (
           <div className="kpi-card" key={key}>
-            <span>
-              {key}
-              <TrendIcon variacao={data.variacao} />
-            </span>
-            <strong>{key === 'REGIME' ? data.fonte : `${data.valor.toFixed(2)}%`}</strong>
-            <small className="card-subtext">
-              {new Date(data.data_coleta).toLocaleString('pt-BR')}
-            </small>
-            <VerFonte fonte={data.fonte} url={data.url_fonte} />
+            <span>{key}</span>
+            <strong>{key === 'REGIME' ? label : (typeof valor === 'number' ? `${valor.toFixed(2)}%` : '-')}</strong>
+            {data_coleta && (
+              <small className="card-subtext">
+                {new Date(data_coleta).toLocaleString('pt-BR')}
+              </small>
+            )}
           </div>
         ))}
       </div>
@@ -189,6 +141,7 @@ export default function DashboardMacro() {
       {/* Timeline */}
       <div className="panel-card">
         <h3>Próximos 30 dias</h3>
+        {calendarWarning && <p className="source-error-hint">{calendarWarning}</p>}
         {nextEvents.length > 0 ? (
           <div className="macro-timeline">
             {nextEvents.map((evt, i) => {

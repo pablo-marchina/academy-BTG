@@ -26,6 +26,8 @@ function buildUrl(path: string, params?: Record<string, QueryValue>) {
 async function request<T>(path: string, options: RequestInit = {}, params?: Record<string, QueryValue>): Promise<T> {
   const headers = new Headers(options.headers);
   if (!headers.has('Content-Type') && options.body) headers.set('Content-Type', 'application/json');
+  const apiKey = import.meta.env.VITE_API_KEY;
+  if (apiKey) headers.set('Authorization', `Bearer ${apiKey}`);
 
   let res: Response;
   try {
@@ -63,6 +65,10 @@ export type Offer = {
   volume_mm?: number | null;
   vencimento?: string;
   fonte?: string;
+  urgencia?: string | null;
+  prazo?: string | null;
+  data_inicio?: string | null;
+  prospecto_url?: string | null;
   taxa_cdi?: number | null;
   taxa_ipca?: number | null;
   taxa_pre?: number | null;
@@ -87,6 +93,7 @@ export type Offer = {
   issuer_presenca_pts?: number | null;
   prazo_reserva_pts?: number | null;
   duration_pts?: number | null;
+  percentual_campos_derivados?: number | null;
   taxa_observada?: boolean;
   is_taxa_estimada?: boolean;
   is_rating_estimado?: boolean;
@@ -106,12 +113,17 @@ export type Offer = {
   natureza_juridica?: string | null;
   cnae_fiscal_descricao?: string | null;
   situacao_cadastral?: string | null;
+  data_inicio_atividade?: string | null;
   endereco?: string | null;
   regime_distribuicao?: string | null;
   mercado_negociacao?: string | null;
   prazo_reserva_dias?: number | null;
   destinacao_recursos?: string | null;
   id_requerimento?: string | null;
+  porte?: string | null;
+  capital_social?: number | null;
+  data_situacao_cadastral?: string | null;
+  cep?: string | null;
   especie?: string | null;
   forma?: string | null;
   prazo_dias?: string | null;
@@ -164,6 +176,82 @@ export type MacroData = {
   curva_di?: Record<string, number> | Array<Record<string, unknown>>;
 };
 
+export type HealthResponse = {
+  status: string;
+  version: string;
+  database: string;
+  ultima_coleta?: string | null;
+  scheduler_ativo?: boolean;
+};
+
+export type SchedulerStatus = {
+  status?: string;
+  jobs?: Array<{ id?: string; name?: string; next_run?: string | null }>;
+};
+
+export type MacroEvent = {
+  data: string;
+  indicador: string;
+  expectativa_focus?: number;
+  valor_atual?: number;
+  tipo: string;
+};
+
+export type MacroCalendarResponse = {
+  total?: number;
+  eventos: MacroEvent[];
+  feriados_b3?: string[];
+  invalidos?: number;
+};
+
+function asNumber(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function asString(value: unknown) {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+function isDateLike(value: string) {
+  return !Number.isNaN(new Date(`${value}T12:00:00`).getTime());
+}
+
+export function normalizeMacroCalendar(data: unknown): MacroCalendarResponse {
+  const payload = data && typeof data === 'object' ? data as Record<string, unknown> : {};
+  const rawEvents = Array.isArray(payload.eventos) ? payload.eventos : [];
+  let invalidos = 0;
+  const eventos = rawEvents.flatMap((event): MacroEvent[] => {
+    if (!event || typeof event !== 'object') {
+      invalidos += 1;
+      return [];
+    }
+    const row = event as Record<string, unknown>;
+    const dataEvento = asString(row.data);
+    const indicador = asString(row.indicador);
+    const tipo = asString(row.tipo);
+    if (!dataEvento || !indicador || !tipo || !isDateLike(dataEvento)) {
+      invalidos += 1;
+      return [];
+    }
+    return [{
+      data: dataEvento,
+      indicador,
+      tipo,
+      expectativa_focus: asNumber(row.expectativa_focus),
+      valor_atual: asNumber(row.valor_atual),
+    }];
+  });
+  const feriados_b3 = Array.isArray(payload.feriados_b3)
+    ? payload.feriados_b3.filter((item): item is string => typeof item === 'string' && isDateLike(item))
+    : [];
+  return {
+    total: typeof payload.total === 'number' ? payload.total : eventos.length,
+    eventos,
+    feriados_b3,
+    invalidos,
+  };
+}
+
 export type QualityResponse = {
   total_ofertas?: number;
   completude_media?: number;
@@ -190,6 +278,17 @@ export type QualityOffer = {
   metricas_documentos?: Record<string, number>;
   campos_derivados?: Record<string, unknown>;
   conflitos?: unknown[];
+  fontes_campos?: Record<string, unknown>;
+  complementos?: Record<string, unknown>;
+  tem_cnpj?: boolean;
+  tem_ticker?: boolean;
+  tem_rating?: boolean;
+  tem_taxa_observada?: boolean;
+  tem_documento_sre?: boolean;
+  percentual_areas_completas?: number;
+  areas_vazias?: string[];
+  campos_por_status_complemento?: Record<string, unknown>;
+  metricas_derivados?: Record<string, number>;
 };
 
 export type PipelineRun = {
@@ -202,10 +301,28 @@ export type PipelineRun = {
   criado_em?: string | null;
 };
 
-export type Stats = { total_ofertas: number; com_score: number; score_medio: number };
+export type Stats = { total_ofertas: number; com_score: number; score_medio: number; ultima_coleta?: string | null };
+
+export type MatchResponse = {
+  codigo: string;
+  emissor: string;
+  produto: string;
+  score_oferta?: number | null;
+  match_score: number;
+  match_label: string;
+  rejeicoes: string[];
+  avisos: string[];
+};
+
+export type DriftResponse = {
+  status?: string;
+  psi_spread?: number;
+  psi_score?: number;
+  recomendacao?: string;
+};
 
 export function fetchHealth() {
-  return request<{ status: string; version: string; database: string }>('/health');
+  return request<HealthResponse>('/health');
 }
 
 export function fetchStats() {
@@ -249,7 +366,7 @@ export function queryGraphRAG(query: string) {
 }
 
 export function fetchMatch(perfil = 'moderado', produto = '', limite = 10) {
-  return request<Array<Record<string, unknown>>>('/match', { method: 'POST' }, { perfil, produto, limite });
+  return request<MatchResponse[]>('/match', { method: 'POST' }, { perfil, produto, limite });
 }
 
 export function fetchAnomalies(limite = 20) {
@@ -257,7 +374,7 @@ export function fetchAnomalies(limite = 20) {
 }
 
 export function fetchDrift() {
-  return request<Record<string, unknown>>('/ml/drift');
+  return request<DriftResponse>('/ml/drift');
 }
 
 export function fetchMlExplanation(codigo: string) {
@@ -270,4 +387,24 @@ export function fetchCompetitive(kind: 'coverage' | 'gaps' | 'share' | 'pricing'
 
 export function searchOffers(q: string, produto = '', limite = 10) {
   return request<Array<Record<string, unknown>>>('/search', {}, { q, produto, limite });
+}
+
+export function fetchXai(codigo: string) {
+  return request<Record<string, unknown>>(`/offer/${encodeURIComponent(codigo)}/xai`);
+}
+
+export function fetchAnomalias(codigo: string) {
+  return request<{ anomalias?: Array<Record<string, unknown>> }>(`/offer/${encodeURIComponent(codigo)}/anomalias`);
+}
+
+export function fetchMacroCalendar() {
+  return request<unknown>('/macro/calendar').then(normalizeMacroCalendar);
+}
+
+export function fetchScoreHistory(codigo: string) {
+  return request<Record<string, unknown>>(`/analytics/score/${encodeURIComponent(codigo)}/historico`);
+}
+
+export function fetchSchedulerStatus() {
+  return request<SchedulerStatus>('/pipeline/scheduler/status');
 }

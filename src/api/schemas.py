@@ -19,6 +19,9 @@ class OfertaResponse(BaseModel):
     volume_mm: Optional[float] = None
     vencimento: str = ""
     fonte: str = ""
+    urgencia: Optional[str] = None
+    prazo: Optional[str] = None
+    data_inicio: Optional[str] = None
     taxa_cdi: Optional[float] = None
     taxa_ipca: Optional[float] = None
     taxa_pre: Optional[float] = None
@@ -99,7 +102,9 @@ class OfertaResponse(BaseModel):
 class Oferta360Response(OfertaResponse):
     score_log: Optional[Any] = None
     documentos: list[Any] = []
+    evidencias: list[Any] = []
     metadata_json: Optional[Any] = None
+    prospecto_url: Optional[str] = None
 
 
 class MacroResponse(BaseModel):
@@ -126,6 +131,7 @@ class StatsResponse(BaseModel):
     total_ofertas: int
     com_score: int
     score_medio: float
+    ultima_coleta: Optional[str] = None
 
 
 class PipelineRunResponse(BaseModel):
@@ -142,6 +148,8 @@ class HealthResponse(BaseModel):
     status: str
     version: str
     database: str
+    ultima_coleta: Optional[str] = None
+    scheduler_ativo: bool = False
 
 
 class GraphRAGQueryRequest(BaseModel):

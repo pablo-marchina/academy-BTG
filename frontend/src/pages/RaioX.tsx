@@ -5,23 +5,7 @@ import XAIWaterfall from '../components/XAIWaterfall';
 import SeloConfianca from '../components/SeloConfianca';
 import SeloTaxaEstimada from '../components/SeloTaxaEstimada';
 import VerFonte from '../components/VerFonte';
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
-
-interface OfferDetail {
-  codigo: string;
-  emissor?: string;
-  produto?: string;
-  indexador?: string;
-  taxa_raw?: string;
-  taxa_observada?: boolean;
-  rating?: string | null;
-  score?: number | null;
-  score_confianca?: number | null;
-  qualidade_dados?: string | null;
-  prospecto_url?: string | null;
-  [key: string]: unknown;
-}
+import { fetchOffer360, fetchXai, fetchAnomalias, ApiError, type Offer } from '../api';
 
 interface DriverXAI {
   nome: string;
@@ -39,12 +23,6 @@ interface XaiResponse {
   drivers: DriverXAI[];
   residual_bps: number;
   confianca_agregada: 'alta' | 'media' | 'baixa';
-}
-
-interface XaiApiResponse {
-  xai?: Partial<XaiResponse>;
-  score?: number | null;
-  taxa_estimada?: boolean;
 }
 
 interface CriterioScore {
@@ -72,15 +50,8 @@ interface Anomalia {
   acionavel: boolean;
 }
 
-interface AnomaliasResponse {
-  anomalias?: Array<Record<string, unknown>>;
-}
-
-async function apiGet<T>(path: string): Promise<T> {
-  const url = `${API_BASE}${path}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text().catch(() => '')}`);
-  return res.json();
+function inferConfianca(valor: number | null | undefined): 'alta' | 'media' | 'baixa' {
+  return (valor ?? 0) >= 70 ? 'alta' : (valor ?? 0) >= 40 ? 'media' : 'baixa';
 }
 
 type Status = 'loading' | 'error' | 'ready';
@@ -91,10 +62,12 @@ export default function RaioX() {
 
   const [status, setStatus] = useState<Status>('loading');
   const [error, setError] = useState('');
-  const [offer, setOffer] = useState<OfferDetail | null>(null);
+  const [offer, setOffer] = useState<Offer | null>(null);
   const [xai, setXai] = useState<XaiResponse | null>(null);
   const [score, setScore] = useState<ScoreResponse | null>(null);
   const [anomalies, setAnomalies] = useState<Anomalia[]>([]);
+  const [showEvidencias, setShowEvidencias] = useState(false);
+  const [showCadastrais, setShowCadastrais] = useState(false);
 
   useEffect(() => {
     if (!codigo) return;
@@ -102,35 +75,39 @@ export default function RaioX() {
     const timer = window.setTimeout(() => {
       setStatus('loading');
       setError('');
-      const encoded = encodeURIComponent(codigo);
+      const xaiPromise = fetchXai(codigo).catch(() => null);
+      const anomPromise = fetchAnomalias(codigo).catch(() => ({ anomalias: [] }));
       Promise.all([
-        apiGet<OfferDetail>(`/ofertas/${encoded}/360`),
-        apiGet<XaiApiResponse>(`/offer/${encoded}/xai`).catch(() => ({} as XaiApiResponse)),
-        apiGet<AnomaliasResponse>(`/offer/${encoded}/anomalias`).catch(() => ({ anomalias: [] })),
+        fetchOffer360(codigo),
+        xaiPromise,
+        anomPromise,
       ])
         .then(([offerData, xaiData, anomalyData]) => {
           if (cancelled) return;
-          const xaiPayload = xaiData.xai || {};
+          const xaiPayload = (xaiData as Record<string, unknown> | null)?.xai as Record<string, unknown> | undefined || {};
           const scoreLog = offerData.score_log as { score_total?: number; score_confianca?: number; decomposicao?: Record<string, number> } | undefined;
+          const decomposicaoEntries = Object.entries(scoreLog?.decomposicao || {});
+          const totalContrib = decomposicaoEntries.reduce((sum, [, v]) => sum + Number(v), 0) || 1;
           const scoreData: ScoreResponse = {
-            score_total: Number(scoreLog?.score_total ?? offerData.score ?? xaiData.score ?? 0),
+            score_total: Number(scoreLog?.score_total ?? offerData.score ?? 0),
             score_confianca: Number(scoreLog?.score_confianca ?? offerData.score_confianca ?? 0),
-            criterios: Object.entries(scoreLog?.decomposicao || {}).map(([nome, contribuicao]) => ({
+            criterios: decomposicaoEntries.map(([nome, contribuicao]) => ({
               nome,
               valor: Number(contribuicao),
-              peso: 1,
+              peso: Math.round((Number(contribuicao) / totalContrib) * 100),
               contribuicao: Number(contribuicao),
-              confianca: Number(offerData.score_confianca || 0) >= 0.7 ? 'alta' : Number(offerData.score_confianca || 0) >= 0.4 ? 'media' : 'baixa',
+              confianca: inferConfianca(offerData.score_confianca),
               fonte: String(offerData.fonte || 'API'),
             })),
           };
           setOffer(offerData);
-          setXai(xaiPayload.drivers ? {
+          const xaiDrivers = xaiPayload?.drivers as DriverXAI[] | undefined;
+          setXai(xaiDrivers ? {
             taxa_observada: Number(xaiPayload.taxa_observada || 0),
             taxa_base_curva: Number(xaiPayload.taxa_base_curva || 0),
-            drivers: xaiPayload.drivers || [],
+            drivers: xaiDrivers,
             residual_bps: Number(xaiPayload.residual_bps || 0),
-            confianca_agregada: xaiPayload.confianca_agregada || 'media',
+            confianca_agregada: (xaiPayload.confianca_agregada as 'alta' | 'media' | 'baixa') || 'media',
           } : null);
           setScore(scoreData);
           setAnomalies((anomalyData.anomalias || []).map((a) => ({
@@ -144,7 +121,7 @@ export default function RaioX() {
         })
         .catch((e) => {
           if (cancelled) return;
-          setError(e instanceof Error ? e.message : 'Falha ao carregar dados da oferta.');
+          setError(e instanceof ApiError ? e.message : (e instanceof Error ? e.message : 'Falha ao carregar dados da oferta.'));
           setStatus('error');
         });
     }, 0);
@@ -220,7 +197,7 @@ export default function RaioX() {
           <div className="tag-row">
             {offer?.produto && <span className={`badge ${offer.produto}`}>{offer.produto.toUpperCase()}</span>}
             {offer?.indexador && <span className="badge">{offer.indexador}</span>}
-            {offer?.rating && <span className="badge">{offer.rating}</span>}
+            {offer?.rating && <span className="badge">{offer.rating}{offer?.is_rating_estimado && <span className="estimated-badge" title="Rating estimado por heurística"> (estimado)</span>}</span>}
             {offer?.qualidade_dados && <span className="badge">{offer.qualidade_dados}</span>}
           </div>
         </div>
@@ -228,6 +205,56 @@ export default function RaioX() {
           <span className="raio-x-taxa-label">Taxa:</span>
           <span className="raio-x-taxa-value">{offer?.taxa_raw || '-'}</span>
           <SeloTaxaEstimada taxaEstimada={!offer?.taxa_observada} />
+          {offer?.is_spread_estimado && <span className="estimated-badge" title="Spread estimado por heurística"> spread (estimado)</span>}
+        </div>
+        {(offer?.spread_bps != null || offer?.volume_mm != null) && (
+          <div className="raio-x-metrics-row" style={{ marginTop: 8, display: 'flex', gap: 16 }}>
+            {offer?.spread_bps != null && <span><strong>Spread:</strong> {offer.spread_bps.toLocaleString('pt-BR')} bps</span>}
+            {offer?.volume_mm != null && <span><strong>Volume:</strong> R$ {offer.volume_mm.toFixed(2)} MM</span>}
+          </div>
+        )}
+      </div>
+
+      {/* Dados Cadastrais */}
+      <div className="panel-card raio-x-section">
+        <h3
+          onClick={() => setShowCadastrais((v) => !v)}
+          style={{ cursor: 'pointer', userSelect: 'none' }}
+        >
+          📋 Dados Cadastrais {showCadastrais ? '▲' : '▼'}
+        </h3>
+        {showCadastrais && (
+          <div className="cadastral-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 16px', marginTop: 8 }}>
+            {offer?.cnpj && <div><strong>CNPJ:</strong> {offer.cnpj}</div>}
+            {offer?.cnpj_emissor && <div><strong>CNPJ Emissor:</strong> {offer.cnpj_emissor}</div>}
+            {offer?.data_emissao && <div><strong>Emissão:</strong> {new Date(offer.data_emissao).toLocaleDateString('pt-BR')}</div>}
+            {offer?.vencimento && <div><strong>Vencimento:</strong> {new Date(offer.vencimento).toLocaleDateString('pt-BR')}</div>}
+            {offer?.produto && <div><strong>Produto:</strong> {offer.produto}</div>}
+            {offer?.indexador && <div><strong>Indexador:</strong> {offer.indexador}</div>}
+            {offer?.porte && <div><strong>Porte:</strong> {offer.porte}</div>}
+            {offer?.capital_social != null && <div><strong>Capital social:</strong> R$ {offer.capital_social.toLocaleString('pt-BR')}</div>}
+            {offer?.data_situacao_cadastral && <div><strong>Data situação cadastral:</strong> {new Date(offer.data_situacao_cadastral).toLocaleDateString('pt-BR')}</div>}
+            {offer?.data_inicio_atividade && <div><strong>Início atividade:</strong> {new Date(offer.data_inicio_atividade).toLocaleDateString('pt-BR')}</div>}
+            {offer?.cep && <div><strong>CEP:</strong> {offer.cep}</div>}
+          </div>
+        )}
+      </div>
+
+      <div className="panel-card raio-x-section">
+        <h3>Taxas, estimativas e score técnico</h3>
+        <div className="cadastral-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 16px', marginTop: 8 }}>
+          {offer?.taxa_cdi != null && <div><strong>Taxa CDI:</strong> {offer.taxa_cdi.toLocaleString('pt-BR')}</div>}
+          {offer?.taxa_ipca != null && <div><strong>Taxa IPCA:</strong> {offer.taxa_ipca.toLocaleString('pt-BR')}</div>}
+          {offer?.taxa_pre != null && <div><strong>Taxa pré:</strong> {offer.taxa_pre.toLocaleString('pt-BR')}</div>}
+          {offer?.taxa_liquida != null && <div><strong>Taxa líquida:</strong> {offer.taxa_liquida.toLocaleString('pt-BR')}</div>}
+          {offer?.volume_pts != null && <div><strong>Volume pts:</strong> {offer.volume_pts.toLocaleString('pt-BR')}</div>}
+          {offer?.lastro_pts != null && <div><strong>Lastro pts:</strong> {offer.lastro_pts.toLocaleString('pt-BR')}</div>}
+          {offer?.issuer_presenca_pts != null && <div><strong>Issuer presença pts:</strong> {offer.issuer_presenca_pts.toLocaleString('pt-BR')}</div>}
+          {offer?.prazo_reserva_pts != null && <div><strong>Reserva pts:</strong> {offer.prazo_reserva_pts.toLocaleString('pt-BR')}</div>}
+          {offer?.duration_pts != null && <div><strong>Duration pts:</strong> {offer.duration_pts.toLocaleString('pt-BR')}</div>}
+          {offer?.percentual_campos_derivados != null && <div><strong>Campos derivados:</strong> {(offer.percentual_campos_derivados * 100).toFixed(0)}%</div>}
+          <div><strong>Taxa estimada:</strong> {offer?.is_taxa_estimada ? 'sim' : 'não'}</div>
+          <div><strong>Spread estimado:</strong> {offer?.is_spread_estimado ? 'sim' : 'não'}</div>
         </div>
       </div>
 
@@ -249,6 +276,30 @@ export default function RaioX() {
           )}
         </div>
 
+        {/* Documentos */}
+        <div className="panel-card raio-x-section full-width">
+          <h3>Documentos</h3>
+          {offer?.documentos && offer.documentos.length > 0 ? (
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+              {offer.documentos.map((doc, i) => (
+                <li key={doc.id ?? i} style={{ padding: '4px 0', display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <span>{doc.tipo === 'pdf' ? '📄' : doc.tipo === 'xlsx' ? '📊' : '📎'}</span>
+                  {doc.url ? (
+                    <a href={doc.url} target="_blank" rel="noopener noreferrer">
+                      {doc.nome_arquivo || doc.tipo || `Documento ${i + 1}`}
+                    </a>
+                  ) : (
+                    <span>{doc.nome_arquivo || doc.tipo || `Documento ${i + 1}`}</span>
+                  )}
+                  {doc.fonte && <span className="muted" style={{ fontSize: '0.8rem' }}>({doc.fonte})</span>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">Nenhum documento disponível.</p>
+          )}
+        </div>
+
         {/* Score Decomposition */}
         <div className="panel-card raio-x-section">
           <h3>Score por Critério</h3>
@@ -265,8 +316,8 @@ export default function RaioX() {
                   />
                 </div>
                 <SeloConfianca confianca={
-                  score.score_confianca >= 0.7 ? 'alta' : score.score_confianca >= 0.4 ? 'media' : 'baixa'
-                } label="Confiança do Score" />
+                  score.score_confianca >= 70 ? 'alta' : score.score_confianca >= 40 ? 'media' : 'baixa'
+                } label="Confiança do Score" valorNumerico={score.score_confianca} />
               </div>
               <div className="table-responsive">
                 <table className="data-table">
@@ -326,6 +377,108 @@ export default function RaioX() {
             </div>
           ) : (
             <p className="muted">Nenhuma anomalia detectada.</p>
+          )}
+        </div>
+
+        {/* Evidências Extraídas */}
+        <div className="panel-card raio-x-section">
+          <h3
+            onClick={() => setShowEvidencias((v) => !v)}
+            style={{ cursor: 'pointer', userSelect: 'none' }}
+          >
+            🔍 Evidências da Extração {showEvidencias ? '▲' : '▼'}
+          </h3>
+          {showEvidencias && offer?.evidencias && offer.evidencias.length > 0 ? (
+            <div className="table-responsive" style={{ marginTop: 8 }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Campo</th>
+                    <th>Valor</th>
+                    <th>Confiança</th>
+                    <th>Página</th>
+                    <th>Evidência</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {offer.evidencias.map((ev, i) => (
+                    <tr key={i}>
+                      <td className="strong">{ev.campo || '-'}</td>
+                      <td>{ev.valor || '-'}</td>
+                      <td>{ev.confianca != null ? `${ev.confianca}%` : '-'}</td>
+                      <td>{ev.pagina != null ? `p. ${ev.pagina}` : '-'}</td>
+                      <td style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={ev.evidencia}>
+                        {ev.evidencia || '-'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="muted">Nenhuma evidência disponível.</p>
+          )}
+        </div>
+
+        {/* Dados FII */}
+        <div className="panel-card raio-x-section">
+          <h3>🏢 Dados do FII</h3>
+          {(offer?.ticker || offer?.segmento_fii || offer?.dividend_yield != null || offer?.p_vp != null) ? (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 16px', marginTop: 8 }}>
+              {offer?.ticker && <div><strong>Ticker:</strong> {offer.ticker}</div>}
+              {offer?.segmento_fii && <div><strong>Segmento:</strong> {offer.segmento_fii}</div>}
+              {offer?.dividend_yield != null && <div><strong>Dividend Yield:</strong> {(offer.dividend_yield * 100).toFixed(2)}%</div>}
+              {offer?.p_vp != null && <div><strong>P/VP:</strong> {offer.p_vp.toFixed(2)}</div>}
+            </div>
+          ) : (
+            <p className="muted">Dados de FII não disponíveis para esta oferta.</p>
+          )}
+        </div>
+
+        {/* Conflitos de Fonte */}
+        <div className="panel-card raio-x-section">
+          <h3>⚠️ Conflitos entre Fontes</h3>
+          {offer?.conflitos && Array.isArray(offer.conflitos) && offer.conflitos.length > 0 ? (
+            <div className="anomaly-list">
+              {(offer.conflitos as Array<Record<string, unknown>>).map((c, i) => (
+                <div key={i} className="anomaly-card" style={{ borderLeft: '4px solid #f59e0b' }}>
+                  <div className="anomaly-body">
+                    <p><strong>Campo:</strong> {String(c.campo || c.field || '-')}</p>
+                    <p><strong>Fonte A:</strong> {String(c.fonte_a || c.valor_a || c.valor1 || '-')}</p>
+                    <p><strong>Fonte B:</strong> {String(c.fonte_b || c.valor_b || c.valor2 || '-')}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="muted">Nenhum conflito entre fontes detectado.</p>
+          )}
+        </div>
+
+        {/* Lacunas / Campos Ausentes */}
+        <div className="panel-card raio-x-section">
+          <h3>❓ Campos não Extraídos</h3>
+          {offer?.lacuna_motivos && typeof offer.lacuna_motivos === 'object' && Object.keys(offer.lacuna_motivos).length > 0 ? (
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Campo</th>
+                    <th>Motivo</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(offer.lacuna_motivos).map(([campo, motivo]) => (
+                    <tr key={campo}>
+                      <td className="strong">{campo}</td>
+                      <td>{String(motivo)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="muted">Nenhuma lacuna de extração.</p>
           )}
         </div>
       </div>

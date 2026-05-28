@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     # Pipeline
     SCORE_THRESHOLD: float = 65.0
     DATE_LOOKBACK_DAYS: int = 30
+    COLETA_INTERVALO_MINUTOS: int = 360
+    COLETA_MAX_AGE_HOURS: int = 6
+    COLETA_STARTUP_CATCHUP: bool = True
 
     # HTTP client
     REQUEST_TIMEOUT: int = 60

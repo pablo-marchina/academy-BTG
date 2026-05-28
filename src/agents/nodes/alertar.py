@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import logging
 
-from ...notifiers.telegram import alertar_melhores_ofertas
+from ...notifiers.multi_channel import alertar_todos_canais
+from ...notifiers.profile_alerts import processar_alertas_por_perfil
 from ..state import PipelineState
 
 logger = logging.getLogger(__name__)
@@ -16,15 +17,20 @@ def node_alertar(state: PipelineState) -> PipelineState:
     macro = state.get("macro", {})
 
     if scores and ofertas:
-        enviadas = alertar_melhores_ofertas(
+        enviadas = alertar_todos_canais(
             ofertas,
             scores,
             macro,
+            canais=["telegram", "slack", "whatsapp"],
             limite=5,
             threshold=SCORE_ALERTA_THRESHOLD,
         )
         state["analise"]["alertas_enviados"] = enviadas
-        if enviadas:
-            logger.info("[Alertas] %s alertas enviados via Telegram", enviadas)
+        logger.info("[Alertas] Alertas enviados: %s", enviadas)
+
+        try:
+            processar_alertas_por_perfil(ofertas, scores, macro)
+        except Exception as e:
+            logger.warning("[Alertas] Erro em alertas por perfil: %s", e)
 
     return state

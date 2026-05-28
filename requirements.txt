@@ -31,6 +31,7 @@ python-dotenv>=1.0.0
 # API e dashboard
 fastapi>=0.110.0
 uvicorn>=0.29.0
+apscheduler>=3.10.4,<4
 
 # Alertas e canais
 python-telegram-bot>=21.0

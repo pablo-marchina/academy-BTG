@@ -2,34 +2,18 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useNavigate } from 'react-router-dom';
 import { RefreshCw, AlertTriangle, SlidersHorizontal, Download, X, ChevronLeft, ChevronRight, GitCompare } from 'lucide-react';
 import SeloTaxaEstimada from '../components/SeloTaxaEstimada';
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
-
-interface ScreenerOffer {
-  codigo: string;
-  emissor?: string;
-  produto?: string;
-  indexador?: string;
-  taxa_raw?: string;
-  taxa_observada?: boolean;
-  rating?: string | null;
-  score?: number | null;
-  urgencia?: string;
-  prazo?: string;
-  vencimento?: string;
-  data_inicio?: string;
-  coordenador?: string | null;
-}
+import SeloConfianca from '../components/SeloConfianca';
+import { fetchOffers, ApiError, type Offer } from '../api';
 
 interface ScreenerResponse {
-  items: ScreenerOffer[];
+  items: Offer[];
   total: number;
   page: number;
   size: number;
   pages: number;
 }
 
-type SortField = 'score' | 'taxa_raw' | 'emissor' | 'rating' | 'prazo' | 'data_inicio';
+type SortField = 'score' | 'score_confianca' | 'taxa_raw' | 'emissor' | 'rating' | 'prazo' | 'data_inicio' | 'spread_bps' | 'volume_mm' | 'status_ciclo';
 type SortOrder = 'asc' | 'desc';
 
 interface Filters {
@@ -39,6 +23,7 @@ interface Filters {
   prazoMax: number;
   coordenador: string;
   scoreMin: number;
+  status_ciclo: string[];
 }
 
 const defaultFilters: Filters = {
@@ -48,17 +33,12 @@ const defaultFilters: Filters = {
   prazoMax: 120,
   coordenador: '',
   scoreMin: 0,
+  status_ciclo: [],
 };
 
 const INDEXADORES = ['CDI', 'IPCA+', 'PRE', '%CDI'];
 const RATING_OPCOES = ['AAA', 'AA+', 'AA', 'AA-', 'A+', 'A', 'A-', 'BBB+', 'BBB', 'BBB-', 'BB+', 'BB', 'BB-', 'B+', 'B', 'B-', 'CCC'];
 const ratingRank = new Map(RATING_OPCOES.map((rating, index) => [rating, index]));
-
-async function apiGet<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`);
-  if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text().catch(() => '')}`);
-  return res.json() as Promise<T>;
-}
 
 function prazoMeses(value: string | undefined) {
   if (!value) return 0;
@@ -123,12 +103,13 @@ export default function ScreenerRF() {
   const [sortField, setSortField] = useState<SortField>('score');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
+  const [allStatusCiclo, setAllStatusCiclo] = useState<string[]>([]);
 
   const loadData = useCallback(async () => {
     setStatus('loading');
     setError('');
     try {
-      const allOffers = await apiGet<ScreenerOffer[]>('/ofertas?limite=1000');
+      const allOffers = await fetchOffers('', 1000);
       const filtered = allOffers.filter((offer) => {
         const produto = String(offer.produto || '').toLowerCase();
         const isRf = !produto || !['fii', 'fip', 'fiagro', 'fif'].includes(produto);
@@ -140,7 +121,8 @@ export default function ScreenerRF() {
         const matchesPrazo = prazo >= filters.prazoMin && (filters.prazoMax >= 120 || prazo <= filters.prazoMax);
         const matchesCoord = !filters.coordenador || String(offer.coordenador || '').toLowerCase().includes(filters.coordenador.toLowerCase());
         const matchesScore = Number(offer.score || 0) >= filters.scoreMin;
-        return isRf && matchesIndexador && matchesRating && matchesPrazo && matchesCoord && matchesScore;
+        const matchesCiclo = !filters.status_ciclo.length || filters.status_ciclo.includes(String(offer.status_ciclo || ''));
+        return isRf && matchesIndexador && matchesRating && matchesPrazo && matchesCoord && matchesScore && matchesCiclo;
       });
       const sorted = [...filtered].sort((a, b) => {
         const av = sortField === 'prazo' ? prazoMeses(a.prazo || a.vencimento) : a[sortField];
@@ -158,9 +140,11 @@ export default function ScreenerRF() {
         size,
         pages: Math.max(1, Math.ceil(sorted.length / size)),
       });
+      const ciclos = [...new Set(allOffers.filter(o => o.status_ciclo).map(o => String(o.status_ciclo)))].sort();
+      setAllStatusCiclo(ciclos);
       setStatus('ready');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Falha ao carregar ofertas.');
+      setError(e instanceof ApiError ? e.message : (e instanceof Error ? e.message : 'Falha ao carregar ofertas.'));
       setStatus('error');
     }
   }, [page, size, filters, sortField, sortOrder]);
@@ -179,6 +163,7 @@ export default function ScreenerRF() {
       setSortField(field);
       setSortOrder('desc');
     }
+    setPage(0);
   };
 
   const toggleRow = (codigo: string) => {
@@ -207,6 +192,36 @@ export default function ScreenerRF() {
         : [...prev.indexador, idx],
     }));
     setPage(0);
+  };
+
+  const handleExportCsv = () => {
+    const rows = data?.items || [];
+    if (!rows.length) return;
+    const header = 'Código;Emissor;Indexador;Taxa;Spread (bps);Volume (R$ MM);Rating;Score;Confiança;Urgência;Prazo;Vencimento;Ciclo;Coordenador';
+    const lines = rows.map((o) => [
+      o.codigo,
+      (o.emissor || '').replace(/;/g, ','),
+      o.indexador || '',
+      o.taxa_raw || '',
+      o.spread_bps ?? '',
+      o.volume_mm != null ? o.volume_mm.toFixed(2).replace('.', ',') : '',
+      o.rating || '',
+      o.score ?? '',
+      o.score_confianca ?? '',
+      o.urgencia || '',
+      o.prazo || '',
+      o.vencimento || '',
+      o.status_ciclo || '',
+      (o.coordenador || '').replace(/;/g, ','),
+    ].join(';'));
+    const bom = '\uFEFF';
+    const blob = new Blob([bom + header + '\n' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `screener-rf-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const totalPages = data?.pages || 0;
@@ -268,7 +283,7 @@ export default function ScreenerRF() {
               {[25, 50, 100, 200].map((value) => <option key={value} value={value}>{value}</option>)}
             </select>
           </label>
-          <button onClick={() => { /* CSV export */ }}>
+          <button onClick={handleExportCsv}>
             <Download size={16} /> Exportar CSV
           </button>
           {selectedRows.size >= 2 && (
@@ -355,6 +370,29 @@ export default function ScreenerRF() {
             />
           </label>
 
+          <label><span>Status do Ciclo</span>
+            <div className="multi-select">
+              {(allStatusCiclo.length ? allStatusCiclo : ['em_distribuicao', 'liquidada', 'encerrada', 'em_reserva']).map((ciclo) => (
+                <label key={ciclo} className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={filters.status_ciclo.includes(ciclo)}
+                    onChange={() => {
+                      setFilters((prev) => ({
+                        ...prev,
+                        status_ciclo: prev.status_ciclo.includes(ciclo)
+                          ? prev.status_ciclo.filter((c) => c !== ciclo)
+                          : [...prev.status_ciclo, ciclo],
+                      }));
+                      setPage(0);
+                    }}
+                  />
+                  {ciclo.replace(/_/g, ' ')}
+                </label>
+              ))}
+            </div>
+          </label>
+
           <button className="primary-btn outline" onClick={clearFilters}>
             <X size={14} /> Limpar filtros
           </button>
@@ -375,11 +413,15 @@ export default function ScreenerRF() {
                       <th>Código</th>
                       <th>Indexador</th>
                       <SortableHeader field="taxa_raw" activeField={sortField} order={sortOrder} onSort={handleSort}>Taxa</SortableHeader>
+                      <SortableHeader field="spread_bps" activeField={sortField} order={sortOrder} onSort={handleSort}>Spread (bps)</SortableHeader>
+                      <SortableHeader field="volume_mm" activeField={sortField} order={sortOrder} onSort={handleSort}>Vol. (R$ MM)</SortableHeader>
                       <SortableHeader field="rating" activeField={sortField} order={sortOrder} onSort={handleSort}>Rating</SortableHeader>
                       <SortableHeader field="score" activeField={sortField} order={sortOrder} onSort={handleSort}>Score</SortableHeader>
+                      <SortableHeader field="score_confianca" activeField={sortField} order={sortOrder} onSort={handleSort}>Confiança</SortableHeader>
                       <th>Urgência</th>
                       <SortableHeader field="prazo" activeField={sortField} order={sortOrder} onSort={handleSort}>Prazo</SortableHeader>
                       <SortableHeader field="data_inicio" activeField={sortField} order={sortOrder} onSort={handleSort}>Início</SortableHeader>
+                      <SortableHeader field="status_ciclo" activeField={sortField} order={sortOrder} onSort={handleSort}>Ciclo</SortableHeader>
                       <th>Coord.</th>
                     </tr>
                   </thead>
@@ -414,12 +456,33 @@ export default function ScreenerRF() {
                           <td>
                             {offer.taxa_raw || '-'}
                             <SeloTaxaEstimada taxaEstimada={!offer.taxa_observada} />
+                            {offer.is_spread_estimado && <span className="estimated-badge" title="Spread estimado por heurística">(estimado)</span>}
                           </td>
-                          <td>{offer.rating || '-'}</td>
+                          <td>{offer.spread_bps != null ? offer.spread_bps.toLocaleString('pt-BR') : '-'}</td>
+                          <td>{offer.volume_mm != null ? offer.volume_mm.toFixed(2) : '-'}</td>
+                          <td>
+                            {offer.rating || '-'}
+                            {offer.is_rating_estimado && <span className="estimated-badge" title="Rating estimado por heurística">(estimado)</span>}
+                          </td>
                           <td><ScoreTag score={offer.score} /></td>
+                          <td>
+                            <SeloConfianca
+                              confianca={
+                                (offer.score_confianca ?? 0) >= 70 ? 'alta' : (offer.score_confianca ?? 0) >= 40 ? 'media' : 'baixa'
+                              }
+                              valorNumerico={offer.score_confianca}
+                            />
+                          </td>
                           <td>{offer.urgencia || '-'}</td>
                           <td>{offer.prazo || '-'}</td>
                           <td>{offer.data_inicio ? new Date(offer.data_inicio).toLocaleDateString('pt-BR') : '-'}</td>
+                          <td>
+                            {offer.status_ciclo ? (
+                              <span className={`badge ciclo-${offer.status_ciclo}`}>
+                                {offer.status_ciclo.replace(/_/g, ' ')}
+                              </span>
+                            ) : '-'}
+                          </td>
                           <td>{offer.coordenador || '-'}</td>
                         </tr>
                       );
