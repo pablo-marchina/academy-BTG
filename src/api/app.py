@@ -716,23 +716,25 @@ def match_ofertas(
 
 @app.get("/stats", response_model=StatsResponse)
 def stats(db: Session = Depends(get_session), _=Depends(verificar_api_key)):
-    total = db.query(Oferta).count()
-    com_score = db.query(Oferta).filter(Oferta.score_atratividade.isnot(None)).count()
-    media = db.query(Oferta).filter(Oferta.score_atratividade.isnot(None)).with_entities(
-        Oferta.score_atratividade
-    ).all()
-    media_score = sum(m[0] for m in media) / len(media) if media else 0
-
-    ultima_coleta = None
     try:
+        init_db()
+        total = db.query(Oferta).count()
+        com_score = db.query(Oferta).filter(Oferta.score_atratividade.isnot(None)).count()
+        media = db.query(Oferta).filter(Oferta.score_atratividade.isnot(None)).with_entities(
+            Oferta.score_atratividade
+        ).all()
+        media_score = sum(m[0] for m in media) / len(media) if media else 0
+
+        ultima_coleta = None
         from ..db.models import PipelineRun
         ultimo = db.query(PipelineRun).order_by(PipelineRun.criado_em.desc()).first()
         if ultimo and ultimo.criado_em:
             ultima_coleta = ultimo.criado_em.isoformat() if hasattr(ultimo.criado_em, 'isoformat') else str(ultimo.criado_em)
-    except Exception:
-        pass
 
-    return StatsResponse(total_ofertas=total, com_score=com_score, score_medio=round(media_score, 1), ultima_coleta=ultima_coleta)
+        return StatsResponse(total_ofertas=total, com_score=com_score, score_medio=round(media_score, 1), ultima_coleta=ultima_coleta)
+    except Exception as e:
+        logger.exception("[API] Falha em /stats")
+        raise HTTPException(status_code=500, detail="Falha ao carregar estatisticas") from e
 
 
 @app.post("/ml/treinar")
@@ -783,14 +785,19 @@ def pipeline_historico(
     db: Session = Depends(get_session),
     _=Depends(verificar_api_key),
 ):
-    from ..db.models import PipelineRun
-    runs = db.query(PipelineRun).order_by(PipelineRun.criado_em.desc()).limit(limite).all()
-    return [PipelineRunResponse(
-        id=r.id, data_inicio=r.data_inicio.isoformat() if r.data_inicio else None,
-        duracao_segundos=r.duracao_segundos, n_ofertas=r.n_ofertas,
-        n_erros=r.n_erros, status=r.status,
-        criado_em=r.criado_em.isoformat() if r.criado_em else None,
-    ) for r in runs]
+    try:
+        init_db()
+        from ..db.models import PipelineRun
+        runs = db.query(PipelineRun).order_by(PipelineRun.criado_em.desc()).limit(limite).all()
+        return [PipelineRunResponse(
+            id=r.id, data_inicio=r.data_inicio.isoformat() if r.data_inicio else None,
+            duracao_segundos=r.duracao_segundos, n_ofertas=r.n_ofertas,
+            n_erros=r.n_erros, status=r.status,
+            criado_em=r.criado_em.isoformat() if r.criado_em else None,
+        ) for r in runs]
+    except Exception as e:
+        logger.exception("[API] Falha em /pipeline/historico")
+        raise HTTPException(status_code=500, detail="Falha ao carregar historico do pipeline") from e
 
 
 @app.get("/ml/anomalias")

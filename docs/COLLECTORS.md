@@ -2,88 +2,78 @@
 
 ## Visao Geral
 
-O sistema possui **29 coletores** que alimentam a base de ofertas primarias, dados macroeconomicos e indicadores de mercado.
+O sistema combina coletores de ofertas, documentos, macroeconomia, cadastro, indicadores de mercado e fontes complementares. A regra operacional e simples: coletores de oferta materializam `RawOffer`; coletores complementares enriquecem ofertas ja identificadas.
 
-**Status dos coletores:**
+## Status
 
 | Status | Significado |
-|--------|-------------|
-| Ativo | Registrado no pipeline e em producao |
-| API | Consultavel via endpoint REST |
-| Orfao | Codigo existe mas nao integrado |
+|---|---|
+| Ativo | Registrado no pipeline principal |
+| Enriquecimento | Complementa ofertas existentes, sem criar oferta nova |
+| API | Consultavel por endpoint REST |
+| Utilitario | Apoio interno, base ou catalogo |
 
----
+## Coletores Ativos no Pipeline
 
-## Coletores Ativos (no pipeline)
+| Coletor | Fonte | O que coleta | Papel |
+|---|---|---|---|
+| `anbima.py` | API ANBIMA | Titulos privados, CRI, CRA, debentures, FII, FIP | Oferta |
+| `cvm.py` | CVM IPE | Documentos e PDFs de emissoes | Documento |
+| `cvm_oferta.py` | CVM | Ofertas de valores mobiliarios | Oferta |
+| `cvm_sre.py` | CVM SRE | Registros e ofertas | Oferta |
+| `platforms.py` | BTG, XP, Genial | Ofertas publicas em plataformas | Oferta |
+| `jina_scraper.py` | Jina | Fallback/scraping de paginas publicas | Oferta |
+| `securitizadoras.py` | Securitizadoras | Evidencias publicas de CRI/CRA/debentures | Oferta candidata |
+| `ri_empresas.py` | Relacoes com investidores | Comunicados e evidencias | Complementar |
+| `rating_agencies.py` | Agencias de rating | Ratings publicos | Complementar |
+| `bcb_collector.py` | BCB SGS/Focus | SELIC, IPCA, IGP-M, Focus, curva DI sintetica | Macro |
+| `tesouro.py` | Tesouro Transparente | Curva/precos do Tesouro | Macro/API |
+| `anbima_secundario.py` | ANBIMA Data | Taxas secundarias CRI/debenture | Macro/API |
 
-| Coletor | Fonte | O que coleta | Periodicidade | Classe/Funcao |
-|---------|-------|-------------|---------------|----------------|
-| `anbima.py` | API ANBIMA Data | Taxas de CRI, CRA, debentures primario | Diaria | `ANBIMACollector` |
-| `bcb_collector.py` | API BCB SGS | SELIC, IPCA, IGPM, curva DI, Focus | Diaria | `BCBCollector` |
-| `cvm.py` | CVM | Ofertas registradas, documentos, PDFs | Diaria | `CVMCollector` |
-| `cvm_oferta.py` | CVM | Ofertas de valores mobiliarios | Diaria | `coletar_ofertas_cvm()` |
-| `cvm_sre.py` | CVM SRE | Sistema de Registro de Emissores | Diaria | `CVMSRECollector` |
-| `cvm_fii_cadastro.py` | CVM | Cadastro de FIIs (gestor, administrador) | Diaria | `coletar_cadastro_fii_por_nomes()` |
-| `platforms.py` | BTG/XP/Genial | Ofertas de plataformas de investimento | Diaria | `PlatformCollector` |
-| `jina_scraper.py` | Jina AI | Scraping de paginas de ofertas | Diaria | `JinaScraper` |
-| `securitizadoras.py` | Securitizadoras | Ofertas de CRI/CRA de securitizadoras | Diaria | `SecuritizadoraCollector` |
-| `ri_empresas.py` | RI das empresas | Dados de Relacao com Investidores | Diaria | `RICollector` |
-| `rating_agencies.py` | Ag. de rating | Classificacoes de risco | Diaria | `RatingAgencyCollector` |
-| `fii_indicadores.py` | Multiplas fontes | Indicadores de FIIs (DY, P/VP, vacancia) | Diaria | `coletar_indicadores_fii_fontes_oficiais()` |
-| `cnpj_publico.py` | BrasilAPI | Dados cadastrais de CNPJs | Diaria | `coletar_cnpjs_publicos()` |
-| `calendar_br.py` | Calculo interno | Dias uteis B3, feriados | N/A | `eh_dia_util()`, `obter_feriados_b3()` |
-| `calendar_macro.py` | BCB/ANBIMA | Calendario de eventos macroeconomicos | N/A | `obter_calendario_macro()` |
-| `source_catalog.py` | Catalogo interno | Ranking e categoria de fontes | N/A | `source_rank()`, `source_category()` |
+## Enriquecimentos Oficiais
 
----
+| Modulo | Fonte | Como entra |
+|---|---|---|
+| `cnpj_publico.py` | BrasilAPI | Enriquece ofertas com dados cadastrais por CNPJ |
+| `cvm_fii_cadastro.py` | CVM | Enriquece FIIs com gestor, administrador e cadastro |
+| `cvm_dfp.py` | CVM DFP | Anexa demonstracoes financeiras em `metadata.dados_extras.cvm_dfp` por CNPJ do emissor |
+| `fii_indicadores.py` | B3/CVM/Fundamentus | Enriquece FIIs com ticker, DY, P/VP, patrimonio, liquidez e preco |
+| `fundamentus.py` | Fundamentus | Fonte complementar de indicadores de FIIs |
+| `yahoo_finance.py` | Yahoo Finance | Cotacoes e indicadores por ticker real observado na oferta |
 
-## Coletores via API (consultaveis por endpoint)
+DFP, Fundamentus e Yahoo Finance nao sao mais tratados como coletores orfaos. Eles entram como enriquecimentos da `CollectionPipeline` e aparecem no `relatorio_expansao.enriquecimentos` ou nas fontes de campos FII.
 
-| Coletor | Endpoint | O que expoe |
-|---------|----------|-------------|
-| `anbima_secundario.py` | `GET /competitive/secundario/{tipo}` | Taxas de mercado secundario CRI/CRA/debenture |
-| `tesouro.py` | `GET /macro/tesouro` | Curva do Tesouro Direto (precos e taxas) |
-| `brapi.py` | `GET /market/brapi/{ticker}` | Cotacoes e indicadores de acoes |
-| `calendar_macro.py` | `GET /macro/calendar` | Eventos macroeconomicos e feriados B3 |
-| `whatsapp_collector.py` | `POST /webhook/whatsapp` | Recebimento de mensagens WhatsApp |
+## Coletores via API
 
----
+| Coletor | Endpoint | Observacao |
+|---|---|---|
+| `anbima_secundario.py` | `GET /competitive/secundario/{tipo}` | Retorna lista vazia quando endpoint esta indisponivel ou sem permissao |
+| `tesouro.py` | `GET /macro/tesouro` | Descobre recurso via CKAN e retorna lista vazia em 404 |
+| `brapi.py` | `GET /market/brapi/{ticker}` | Indicadores e cotacoes |
+| `yahoo_finance.py` | `GET /market/fii/{ticker}` | Cotacao e indicadores de FII |
+| `calendar_macro.py` | `GET /macro/calendar` | Eventos macro e feriados B3 |
+| `whatsapp_collector.py` | `POST /webhook/whatsapp` | Entrada de mensagens WhatsApp |
 
-## Coletores Orfaos (codigo presente, nao integrado ao pipeline)
+## Fluxo de Coleta
 
-| Coletor | O que faz | Status |
-|---------|-----------|--------|
-| `cvm_dfp.py` | Demonstracoes Financeiras CVM (DFP) | Disponivel como `coletar_dfp_emissores()` |
-| `cvm_ipe.py` | Informacoes Periodicas CVM (IPE) | Usado por `sentiment.py` |
-| `fundamentus.py` | Dados fundamentalistas de FIIs | Funcao `coletar_fii()` disponivel |
-| `yahoo_finance.py` | Cotacoes FII via Yahoo Finance | Funcao `coletar_yahoo_fii()` disponivel |
-| `base.py` | Classe base para coletores | Utilizado por `anbima.py` |
-
----
-
-## Utilitarios
-
-| Modulo | Funcao | Descricao |
-|--------|--------|-----------|
-| `pipeline.py` | `CollectionPipeline` | Orquestrador principal de coleta |
-| `scheduler.py` | `iniciar_scheduler()` | Agendador automatico via APScheduler |
-| `rss_news.py` | `buscar_noticias_emissor()` | Busca de noticias RSS para analise de sentimento |
-
----
-
-## Pipeline de Coleta
-
-Fluxo executado por `CollectionPipeline.run()`:
-
-```
-anbima ──┐
-cvm ─────┤
-cvm_oferta ─┤
-cvm_sre ────┤
-platforms ──┤─── asyncio.gather() ───→ consolidar() ───→ dedup() ───→ enriquecer()
-jina ───────┤
-complementares ─┘
-macro ──────────┘
+```text
+anbima
+cvm / cvm_oferta / cvm_sre
+platforms / jina
+securitizadoras / ri_empresas / rating_agencies
+macro BCB / Tesouro / ANBIMA secundario
+        -> consolidar
+        -> deduplicar
+        -> normalizar produtos
+        -> enriquecer: cadastro FII, CNPJ publico, CVM DFP, indicadores FII, Yahoo Finance
 ```
 
-Ver `PIPELINE.md` para detalhes do pipeline completo com analise e persistencia.
+## Resiliencia
+
+- ANBIMA 403 indica credencial sem permissao para o recurso. O coletor retorna vazio e a pipeline segue.
+- BCB SGS pode falhar em bloco quando uma serie nao existe. O coletor tenta series individualmente.
+- Tesouro e ANBIMA secundario podem retornar 404 por mudanca de recurso. Os coletores retornam lista vazia.
+- BTG/Genial podem dar timeout em Playwright. Jina roda como fallback paralelo e a fonte de plataforma fica vazia.
+- Austin Rating/DNS e outras fontes complementares degradam para indisponivel sem abortar a execucao.
+
+Ver [PIPELINE.md](PIPELINE.md) para o fluxo completo LangGraph e [CONFIG.md](CONFIG.md) para variaveis de ambiente.

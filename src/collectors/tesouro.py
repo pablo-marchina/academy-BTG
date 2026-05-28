@@ -9,12 +9,46 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-TESOURO_URL = "https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-4847-4c8e-86a4-c7c0b2c0f1e5/resource/8c9cb6f8-5cd2-4ae4-9cf0-57a83ed3ddd5/download/precotaxatesourodireto.csv"
+TESOURO_DATASET_ID = "df56aa42-4847-4c8e-86a4-c7c0b2c0f1e5"
+TESOURO_CKAN_PACKAGE_URL = "https://www.tesourotransparente.gov.br/ckan/api/3/action/package_show"
+TESOURO_URL_FALLBACK = "https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-4847-4c8e-86a4-c7c0b2c0f1e5/resource/8c9cb6f8-5cd2-4ae4-9cf0-57a83ed3ddd5/download/precotaxatesourodireto.csv"
 
 
-def coletar_curva_tesouro() -> Optional[List[Dict[str, Any]]]:
+def _descobrir_url_precos() -> str:
     try:
-        resp = requests.get(TESOURO_URL, timeout=30)
+        resp = requests.get(TESOURO_CKAN_PACKAGE_URL, params={"id": TESOURO_DATASET_ID}, timeout=15)
+        if resp.status_code != 200:
+            return TESOURO_URL_FALLBACK
+        payload = resp.json()
+        recursos = payload.get("result", {}).get("resources", []) if payload.get("success") else []
+        candidatos = [
+            recurso
+            for recurso in recursos
+            if recurso.get("url")
+            and "csv" in str(recurso.get("format", "")).lower()
+            and (
+                "preco" in str(recurso.get("name", "")).lower()
+                or "taxa" in str(recurso.get("name", "")).lower()
+                or "preco" in str(recurso.get("url", "")).lower()
+                or "taxa" in str(recurso.get("url", "")).lower()
+            )
+        ]
+        candidatos.sort(key=lambda r: r.get("last_modified") or r.get("created") or "", reverse=True)
+        return candidatos[0]["url"] if candidatos else TESOURO_URL_FALLBACK
+    except Exception as e:
+        logger.debug("[Tesouro] Falha na descoberta CKAN: %s", e)
+        return TESOURO_URL_FALLBACK
+
+
+def coletar_curva_tesouro() -> list[dict[str, Any]]:
+    try:
+        url = _descobrir_url_precos()
+        resp = requests.get(url, timeout=30)
+        if resp.status_code == 404 and url != TESOURO_URL_FALLBACK:
+            resp = requests.get(TESOURO_URL_FALLBACK, timeout=30)
+        if resp.status_code == 404:
+            logger.info("[Tesouro] Recurso de precos/taxas indisponivel (404); seguindo sem curva")
+            return []
         resp.raise_for_status()
 
         from io import StringIO
@@ -52,8 +86,8 @@ def coletar_curva_tesouro() -> Optional[List[Dict[str, Any]]]:
 
         return curvas
     except Exception as e:
-        logger.error(f"Erro ao coletar curva do Tesouro: {e}")
-        return None
+        logger.warning("Erro ao coletar curva do Tesouro: %s", e)
+        return []
 
 
 def _parse_float(valor) -> Optional[float]:

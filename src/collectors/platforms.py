@@ -6,7 +6,7 @@ import logging
 from datetime import datetime
 from typing import List, Optional, Tuple
 
-from playwright.async_api import Page, Response, async_playwright
+from playwright.async_api import Page, Response, TimeoutError as PlaywrightTimeoutError, async_playwright
 
 from ..config import settings
 from ..models.raw import RawDocument, RawOffer
@@ -159,6 +159,13 @@ class PlatformCollector:
             await page.wait_for_timeout(3_000)
             if response_tasks:
                 await asyncio.gather(*list(response_tasks), return_exceptions=True)
+        except PlaywrightTimeoutError as e:
+            logger.info(
+                "[%s] Pagina nao carregou no timeout; seguindo sem ofertas desta plataforma. Jina roda como fallback paralelo: %s",
+                cfg["nome"],
+                e,
+            )
+            return []
         except Exception as e:
             logger.warning(f"[{cfg['nome']}] Pagina nao carregou: {e}")
             return []

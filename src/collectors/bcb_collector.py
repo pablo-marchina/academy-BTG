@@ -109,7 +109,11 @@ class BCBCollector:
                     if not s.empty:
                         series[nome] = s
         except Exception as e:
-            logger.warning(f"[BCB] Falha bloco SGS: {e}")
+            mensagem = str(e)
+            if "Value(s) not found" in mensagem or "SGSNegocioException" in mensagem:
+                logger.debug("[BCB] Bloco SGS incompleto; tentando series individualmente: %s", e)
+            else:
+                logger.warning(f"[BCB] Falha bloco SGS: {e}")
 
         for nome, codigo in SGS_SERIES.items():
             if nome in series:

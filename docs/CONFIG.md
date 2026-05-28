@@ -1,83 +1,96 @@
 # Configuracao - BTG Intelligence
 
-## Variaveis de Ambiente
+Arquivo base: `.env.example`. Copie para `.env` e preencha somente as credenciais e caminhos necessarios.
 
-Arquivo: `.env` (copiado de `.env.example`)
+```powershell
+Copy-Item .env.example .env
+```
 
-### API
+## API
+
+| Variavel | Padrao sugerido | Descricao |
+|---|---|---|
+| `ENV` | `development` | Ambiente de execucao |
+| `API_AUTH_DISABLED` | `true` em dev | Desabilita Bearer auth fora de producao |
+| `API_KEYS` | `dev-local-key` | Chaves aceitas quando auth esta ativa, separadas por virgula |
+| `CORS_ORIGINS` | localhost Vite | Origens aceitas pela API |
+
+Em producao, use `ENV=production`, `API_AUTH_DISABLED=false` e defina `API_KEYS`.
+
+## Banco e Armazenamento
+
 | Variavel | Padrao | Descricao |
-|----------|--------|-----------|
-| `API_AUTH_DISABLED` | `false` | Desabilita autenticacao Bearer (use `true` em dev) |
-| `API_KEYS` | auto-gerada | Chaves de API (separadas por virgula) |
-| `ENV` | `development` | Ambiente (`development`, `production`) |
-| `CORS_ORIGINS` | `*` | Origens permitidas para CORS |
-| `HOST` | `127.0.0.1` | Host do servidor |
-| `PORT` | `8000` | Porta do servidor |
+|---|---|---|
+| `DATABASE_URL` | vazio | Quando vazio, usa SQLite local em `SQLITE_PATH` |
+| `SQLITE_PATH` | `data/btg_intelligence.db` | Arquivo SQLite local |
+| `PDF_STORAGE_PATH` | `data/pdfs` | PDFs baixados |
+| `QDRANT_PATH` | `data/qdrant` | Persistencia local do vector store |
+| `DB_ECHO` | `false` | Log SQL detalhado |
+| `DB_POOL_PRE_PING` | `true` | Verificacao de conexao pelo SQLAlchemy |
 
-### Banco de Dados
+## Pipeline
+
 | Variavel | Padrao | Descricao |
-|----------|--------|-----------|
-| `DATABASE_URL` | `sqlite:///data/btg_intelligence.db` | URL de conexao |
-| `DB_RETENTION_DAYS` | `90` | Dias de retencao de dados |
+|---|---|---|
+| `SCORE_THRESHOLD` | `65` | Corte de score para alertas |
+| `DATE_LOOKBACK_DAYS` | `30` | Janela padrao de coleta |
+| `COLETA_INTERVALO_MINUTOS` | `360` | Intervalo do scheduler |
+| `COLETA_MAX_AGE_HOURS` | `6` | Idade maxima antes de catch-up |
+| `COLETA_STARTUP_CATCHUP` | `true` | Agenda coleta ao iniciar se dados estiverem velhos |
 
-### Pipeline e Coleta
-| Variavel | Padrao | Descricao |
-|----------|--------|-----------|
-| `COLETA_INTERVALO_MINUTOS` | `360` | Intervalo entre execucoes do scheduler automatico |
-| `COLETA_MAX_AGE_HOURS` | `6` | Idade maxima aceitavel da ultima coleta antes de agendar recuperacao imediata |
-| `COLETA_STARTUP_CATCHUP` | `true` | Agenda coleta imediata na inicializacao quando os dados estiverem velhos ou sem historico |
-| `DEMO_MODE` | `false` | Modo demonstracao com dados mockados |
+## Timeouts
 
-### API Keys Externas
+| Variavel | Padrao |
+|---|---|
+| `REQUEST_TIMEOUT` | `60` |
+| `HTTP_MAX_RETRIES` | `3` |
+| `HTTP_BACKOFF_BASE` | `2` |
+| `BCB_TIMEOUT` | `15` |
+| `CVM_TIMEOUT` | `60` |
+| `CNPJ_TIMEOUT` | `20` |
+| `ANBIMA_TIMEOUT` | `30` |
+| `ANBIMA_TOKEN_TIMEOUT` | `15` |
+| `FUNDAMENTUS_TIMEOUT` | `20` |
+
+## Credenciais Externas
+
+| Variavel | Uso |
+|---|---|
+| `GROQ_API_KEY` | Extracao/sintese/GraphRAG com LLM |
+| `ANTHROPIC_API_KEY` | Alternativa de LLM, quando aplicavel |
+| `ANBIMA_CLIENT_ID` / `ANBIMA_CLIENT_SECRET` | OAuth ANBIMA |
+| `ANBIMA_ACCESS_TOKEN` / `ANBIMA_API_KEY` | Token direto ANBIMA |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | Alertas Telegram |
+| `SLACK_BOT_TOKEN` | Alertas Slack |
+| `WEBHOOK_URL` | Webhook generico |
+| `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_ACCESS_TOKEN` / `WHATSAPP_APP_SECRET` / `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | WhatsApp Cloud API |
+
+## Fontes e URLs
+
+| Variavel | Padrao |
+|---|---|
+| `ANBIMA_BASE_URL` | `https://api.anbima.com.br` |
+| `CVM_BASE_URL` | `https://dados.cvm.gov.br` |
+| `BCB_BASE_URL` | `https://api.bcb.gov.br` |
+| `BCB_OLINDA_URL` | URL OData Focus |
+| `BRASILAPI_BASE_URL` | `https://brasilapi.com.br/api` |
+| `B3_FUNDS_LISTED_URL` | Pagina B3 de FIIs listados |
+| `FUNDAMENTUS_BASE_URL` | `https://www.fundamentus.com.br` |
+| `FII_INDICADORES_PATH` | Arquivo local opcional de indicadores FII |
+| `YF_BR_SUFFIX` | `.SA` |
+
+## Frontend
+
 | Variavel | Descricao |
-|----------|-----------|
-| `GROQ_API_KEY` | API key do Groq (LLM para extracao e agente) |
-| `JINA_API_KEY` | API key do Jina AI (scraper) |
-| `BRAPI_TOKEN` | Token da BRAPI (cotacoes) |
-| `YOUR_API_KEY` | API key do BrasilAPI (CNPJ) |
+|---|---|
+| `VITE_API_BASE_URL` | Base da API para Vite, normalmente `/api` |
+| `VITE_API_KEY` | Opcional; o frontend local normalmente usa `API_AUTH_DISABLED=true` |
 
-### Notificacoes
-| Variavel | Descricao |
-|----------|-----------|
-| `TELEGRAM_BOT_TOKEN` | Token do bot Telegram |
-| `TELEGRAM_CHAT_ID` | Chat ID do Telegram |
-| `SLACK_WEBHOOK_URL` | Webhook URL do Slack |
-| `WHATSAPP_TOKEN` | Token da Meta Cloud API |
-| `WHATSAPP_PHONE_NUMBER_ID` | ID do numero WhatsApp |
-| `WHATSAPP_TO` | Destinatario padrao WhatsApp |
-| `WEBHOOK_URL` | URL de webhook generico |
+## Comportamento de Falhas Externas
 
-### Qdrant (Vector Store)
-| Variavel | Descricao |
-|----------|-----------|
-| `QDRANT_URL` | URL do servidor Qdrant (opcional - usa local se vazio) |
-| `QDRANT_API_KEY` | API key do Qdrant Cloud |
-| `QDRANT_COLLECTION` | Nome da colecao (padrao: `ofertas`) |
-| `EMBEDDING_MODEL` | Modelo sentence-transformers (padrao: `all-MiniLM-L6-v2`) |
+- ANBIMA 403: credencial sem permissao para recurso; a pipeline segue com lista vazia.
+- Tesouro/ANBIMA secundario 404: fonte indisponivel; retorna lista vazia.
+- BCB SGS incompleto: fallback por serie individual.
+- Playwright timeout em plataformas: fonte fica vazia; Jina segue em paralelo.
 
-### Sentry (Monitoramento)
-| Variavel | Descricao |
-|----------|-----------|
-| `SENTRY_DSN` | DSN do Sentry para logging de erros |
-
-### Score
-| Variavel | Descricao |
-|----------|-----------|
-| `SCORE_PESO_PREMIO` | Peso do premio sobre curva (padrao: `0.20`) |
-| `SCORE_PESO_RATING` | Peso do rating (padrao: `0.15`) |
-| `SCORE_PESO_GARANTIA` | Peso da garantia (padrao: `0.12`) |
-| `SCORE_PESO_LIQUIDEZ` | Peso da liquidez (padrao: `0.10`) |
-| `SCORE_PESO_LASTRO` | Peso do lastro (padrao: `0.10`) |
-| `SCORE_PESO_ISSUER` | Peso da presenca do emissor (padrao: `0.08`) |
-| `SCORE_PESO_TIMING` | Peso do timing (padrao: `0.08`) |
-| `SCORE_PESO_ORIGEM` | Peso da origem (padrao: `0.06`) |
-| `SCORE_PESO_COMPLEXIDADE` | Peso da complexidade (padrao: `0.05`) |
-| `SCORE_PESO_PRAZO_RESERVA` | Peso do prazo de reserva (padrao: `0.03`) |
-| `SCORE_PESO_DURATION` | Peso da duration (padrao: `0.02`) |
-| `SCORE_PESO_CONFIANCA` | Peso da confianca (padrao: `0.01`) |
-
-### Logging
-| Variavel | Descricao |
-|----------|-----------|
-| `LOG_LEVEL` | Nivel de logging (padrao: `INFO`) |
-| `LOG_FILE` | Caminho do arquivo de log (padrao: `logs/btg_intelligence.log`) |
+Esses eventos devem ser tratados como degradacao de fonte, nao como falha fatal da aplicacao.

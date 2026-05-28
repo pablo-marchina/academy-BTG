@@ -12,7 +12,7 @@ from ...collectors.fii_indicadores import coletar_indicadores_fii_fontes_oficiai
 from ...collectors.source_catalog import source_rank
 from ...config import settings
 from ...db.engine import SessionLocal, init_db
-from ...db.models import Documento, ExtracaoCampo, MacroDiaria, Oferta
+from ...db.models import Documento, ExtracaoCampo, FundamentusFII, MacroDiaria, Oferta
 from ..reconciliacao import reconciliar_extracoes
 from ..state import PipelineState
 
@@ -129,6 +129,32 @@ def _enriquecer_fiis_reconciliados(session) -> int:
     if atualizados:
         session.commit()
     return atualizados
+
+
+def _persistir_indicadores_fii(session, ofertas: list[dict]) -> int:
+    persistidos = 0
+    for o_dict in ofertas:
+        meta = _meta_json(o_dict.get("metadata"))
+        ticker = _first(o_dict, meta, "ticker")
+        if not ticker:
+            continue
+        fontes = meta.get("fontes_indicadores_fii") or {}
+        if not fontes and not meta.get("fonte_indicadores_fii"):
+            continue
+        indicador = FundamentusFII(
+            ticker=str(ticker).upper(),
+            segmento=_first(o_dict, meta, "segmento_fii", "segmento"),
+            cotacao=_first(o_dict, meta, "preco_tela", "preco_mercado"),
+            dividend_yield=_first(o_dict, meta, "dividend_yield", "dy", "yield"),
+            p_vp=_first(o_dict, meta, "p_vp", "pvp"),
+            liquidez_diaria=_first(o_dict, meta, "liquidez_diaria_mm", "liquidez_mm"),
+            patrimonio_liq_mm=_first(o_dict, meta, "patrimonio_mm", "patrimonio"),
+        )
+        session.merge(indicador)
+        persistidos += 1
+    if persistidos:
+        session.commit()
+    return persistidos
 
 
 def _preencher_campos_reais(oferta: Oferta, o_dict: dict, meta: dict) -> None:
@@ -274,6 +300,9 @@ def node_persistir(state: PipelineState) -> PipelineState:
                 session.add(o)
         session.commit()
         logger.info(f"[Persistir] {len(state['ofertas'])} ofertas persistidas")
+        fii_persistidos = _persistir_indicadores_fii(session, state.get("ofertas", []))
+        if fii_persistidos:
+            logger.info("[Persistir] %s indicadores FII persistidos", fii_persistidos)
 
         docs = list(state.get("documentos", []))[: settings.MAX_DOCS_PERSIST]
         docs_cortados = list(state.get("documentos", []))[settings.MAX_DOCS_PERSIST:]

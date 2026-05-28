@@ -5,6 +5,8 @@ Retorna (ofertas, documentos, macro_context) consolidados e deduplicados.
 """
 import asyncio
 import logging
+import re
+from dataclasses import asdict
 from datetime import date, timedelta
 from typing import Dict, List, Tuple
 
@@ -19,6 +21,7 @@ from .brapi import cotar_ibovespa, cotar_ticker
 from .calendar_br import eh_dia_util
 from .cnpj_publico import coletar_cnpjs_publicos, enriquecer_ofertas_com_cnpj_publico
 from .cvm import CVMCollector
+from .cvm_dfp import coletar_dfp_emissores
 from .cvm_fii_cadastro import coletar_cadastro_fii_por_nomes, enriquecer_ofertas_com_cadastro_fii
 from .cvm_oferta import coletar_ofertas_cvm
 from .cvm_sre import CVMSRECollector
@@ -76,6 +79,7 @@ class CollectionPipeline:
         self.ri = RICollector()
         self.ratings = RatingAgencyCollector()
         self.last_expansion_report: Dict = {}
+        self.last_enrichment_counts: Dict[str, int] = {}
 
     async def run(
         self,
@@ -142,8 +146,6 @@ class CollectionPipeline:
                 todas_ofertas.extend(ofertas)
                 todos_docs.extend(docs)
 
-        self.last_expansion_report = self._relatorio_expansao(todas_ofertas, todos_docs, erros)
-
         # ---------------------------------------------------------- #
         # Download de PDFs (sequential com semaphore para não sobrecarregar)
         # ---------------------------------------------------------- #
@@ -162,7 +164,14 @@ class CollectionPipeline:
         todas_ofertas = self._normalizar_produtos(todas_ofertas)
         todas_ofertas = await self._enriquecer_cadastro_fii(todas_ofertas)
         todas_ofertas = await self._enriquecer_cnpj_publico(todas_ofertas)
+        todas_ofertas = await self._enriquecer_dfp_emissores(todas_ofertas)
         todas_ofertas = await self._enriquecer_fiis(todas_ofertas)
+        self.last_expansion_report = self._relatorio_expansao(
+            todas_ofertas,
+            todos_docs,
+            erros,
+            self.last_enrichment_counts,
+        )
 
         logger.info(
             f"[Pipeline] Concluído: {len(todas_ofertas)} ofertas únicas, "
@@ -335,9 +344,15 @@ class CollectionPipeline:
         return ofertas
 
     @staticmethod
-    def _relatorio_expansao(ofertas: List[RawOffer], docs: List[RawDocument], erros: List[str]) -> Dict:
+    def _relatorio_expansao(
+        ofertas: List[RawOffer],
+        docs: List[RawDocument],
+        erros: List[str],
+        enriquecimentos: Dict[str, int] | None = None,
+    ) -> Dict:
         por_fonte: Dict[str, int] = {}
         por_categoria: Dict[str, int] = {}
+        docs_por_fonte: Dict[str, int] = {}
         campos_por_fonte: Dict[str, Dict[str, int]] = {}
         for oferta in ofertas:
             fonte = str(oferta.fonte or "desconhecida")
@@ -348,11 +363,24 @@ class CollectionPipeline:
             for campo in ["emissor", "produto", "indexador", "taxa_raw", "vencimento", "rating", "coordenador", "volume_mm"]:
                 if getattr(oferta, campo, None) not in (None, "", [], {}):
                     campos[campo] = campos.get(campo, 0) + 1
+            metadata = oferta.metadata if isinstance(oferta.metadata, dict) else {}
+            for fonte_campo in (metadata.get("fontes_indicadores_fii") or {}).values():
+                fonte_campo = str(fonte_campo or "desconhecida")
+                por_fonte[fonte_campo] = por_fonte.get(fonte_campo, 0) + 1
+                categoria_campo = source_category(fonte_campo)
+                por_categoria[categoria_campo] = por_categoria.get(categoria_campo, 0) + 1
+        for doc in docs:
+            fonte_doc = str(doc.fonte or "desconhecida")
+            if fonte_doc == "cvm":
+                fonte_doc = "cvm_ipe"
+            docs_por_fonte[fonte_doc] = docs_por_fonte.get(fonte_doc, 0) + 1
         return {
             "ofertas_por_fonte": dict(sorted(por_fonte.items())),
             "ofertas_por_categoria": dict(sorted(por_categoria.items())),
             "campos_preenchidos_por_fonte": campos_por_fonte,
+            "documentos_por_fonte": dict(sorted(docs_por_fonte.items())),
             "documentos_coletados": len(docs),
+            "enriquecimentos": dict(sorted((enriquecimentos or {}).items())),
             "fontes_com_erro": erros,
         }
 
@@ -401,8 +429,58 @@ class CollectionPipeline:
         logger.info("[Pipeline] Enriquecendo ofertas com %s CNPJs publicos", len(cadastros))
         return enriquecer_ofertas_com_cnpj_publico(ofertas, cadastros)
 
-    @staticmethod
-    async def _enriquecer_fiis(ofertas: List[RawOffer]) -> List[RawOffer]:
+    async def _enriquecer_dfp_emissores(self, ofertas: List[RawOffer]) -> List[RawOffer]:
+        cnpjs = sorted({
+            _normalizar_cnpj(
+                (o.metadata or {}).get("cnpj_emissor")
+                or (o.metadata or {}).get("cnpj")
+                or getattr(o, "cnpj_emissor", None)
+                or getattr(o, "cnpj", None)
+            )
+            for o in ofertas
+        } - {""})
+        if not cnpjs:
+            self.last_enrichment_counts["cvm_dfp_emissores"] = 0
+            return ofertas
+        try:
+            indicadores = await coletar_dfp_emissores(cnpjs=cnpjs)
+        except Exception as e:
+            logger.warning("[Pipeline] CVM DFP indisponivel: %s", e)
+            self.last_enrichment_counts["cvm_dfp_emissores"] = 0
+            return ofertas
+        if not indicadores:
+            self.last_enrichment_counts["cvm_dfp_emissores"] = 0
+            return ofertas
+
+        atualizadas = 0
+        for oferta in ofertas:
+            metadata = dict(oferta.metadata or {})
+            cnpj = _normalizar_cnpj(
+                metadata.get("cnpj_emissor")
+                or metadata.get("cnpj")
+                or getattr(oferta, "cnpj_emissor", None)
+                or getattr(oferta, "cnpj", None)
+            )
+            indicador = indicadores.get(cnpj)
+            if not indicador:
+                continue
+            dados = _indicador_emissor_dict(indicador)
+            extras = dict(metadata.get("dados_extras") or {})
+            extras["cvm_dfp"] = dados
+            metadata["dados_extras"] = extras
+            campo_fontes = dict(metadata.get("campo_fontes") or {})
+            for campo, valor in dados.items():
+                if valor not in (None, "", [], {}):
+                    campo_fontes.setdefault(campo, {"fonte": "cvm_dfp", "source_rank": source_rank("cvm_dfp")})
+            metadata["campo_fontes"] = campo_fontes
+            oferta.metadata = metadata
+            atualizadas += 1
+        self.last_enrichment_counts["cvm_dfp_emissores"] = atualizadas
+        if atualizadas:
+            logger.info("[Pipeline] Enriquecendo %s ofertas com CVM DFP", atualizadas)
+        return ofertas
+
+    async def _enriquecer_fiis(self, ofertas: List[RawOffer]) -> List[RawOffer]:
         indicadores = {}
         tickers = [
             str((o.metadata or {}).get("ticker") or "")
@@ -418,18 +496,94 @@ class CollectionPipeline:
         except Exception as e:
             logger.warning("[Pipeline] Fontes oficiais FII indisponiveis: %s", e)
 
+        try:
+            tickers_yahoo = sorted({t.upper() for t in tickers if t})
+            yahoo = await coletar_yahoo_fii(tickers_yahoo)
+            if yahoo:
+                self.last_enrichment_counts["yahoo_finance_fiis"] = len(yahoo)
+                _mesclar_yahoo_em_indicadores(indicadores, yahoo)
+            else:
+                self.last_enrichment_counts["yahoo_finance_fiis"] = 0
+        except Exception as e:
+            logger.warning("[Pipeline] Yahoo Finance FII indisponivel: %s", e)
+            self.last_enrichment_counts["yahoo_finance_fiis"] = 0
+
+        self.last_enrichment_counts["indicadores_fii"] = len(indicadores)
+
         if not settings.FII_INDICADORES_PATH:
-            return enriquecer_ofertas_fii(ofertas, indicadores)
+            enriquecidas = enriquecer_ofertas_fii(ofertas, indicadores)
+            self.last_enrichment_counts["ofertas_fii_enriquecidas"] = _contar_fiis_enriquecidos(enriquecidas)
+            return enriquecidas
 
         for ticker, indicador_local in carregar_indicadores_fii(settings.FII_INDICADORES_PATH).items():
             indicadores[ticker] = mesclar_indicadores_fii(indicador_local, indicadores.get(ticker))
         if not indicadores:
-            return enriquecer_ofertas_fii(ofertas, indicadores)
+            enriquecidas = enriquecer_ofertas_fii(ofertas, indicadores)
+            self.last_enrichment_counts["ofertas_fii_enriquecidas"] = _contar_fiis_enriquecidos(enriquecidas)
+            return enriquecidas
 
         logger.info("[Pipeline] Enriquecendo FIIs com %s indicadores", len(indicadores))
-        return enriquecer_ofertas_fii(ofertas, indicadores)
+        enriquecidas = enriquecer_ofertas_fii(ofertas, indicadores)
+        self.last_enrichment_counts["ofertas_fii_enriquecidas"] = _contar_fiis_enriquecidos(enriquecidas)
+        return enriquecidas
 
     async def fetch_curvas(self) -> dict:
         """Busca curvas de referência ANBIMA (DI x PRÉ e NTN-B/ETTJ)."""
         async with self.anbima:
             return await self.anbima.fetch_curvas()
+
+
+def _normalizar_cnpj(valor) -> str:
+    return re.sub(r"\D+", "", str(valor or ""))
+
+
+def _indicador_emissor_dict(indicador) -> dict:
+    dados = asdict(indicador)
+    for campo in [
+        "divida_total",
+        "divida_liquida",
+        "roe",
+        "roa",
+        "margem_liquida",
+        "divida_ebitda",
+        "cobertura_juros",
+        "liquidez_corrente",
+    ]:
+        try:
+            dados[campo] = getattr(indicador, campo)
+        except Exception:
+            pass
+    return dados
+
+
+def _mesclar_yahoo_em_indicadores(indicadores: dict, yahoo: dict) -> None:
+    from .fii_indicadores import IndicadorFII, mesclar_indicadores_fii
+
+    for ticker, quote in yahoo.items():
+        fonte = "yahoo_finance"
+        campos = {
+            "dividend_yield": quote.dividend_yield,
+            "p_vp": quote.p_vp,
+            "patrimonio_mm": quote.patrimonio_mm,
+            "liquidez_diaria_mm": quote.volume_medio,
+            "preco_tela": quote.preco,
+        }
+        indicador = IndicadorFII(
+            ticker=ticker,
+            dividend_yield=quote.dividend_yield,
+            p_vp=quote.p_vp,
+            patrimonio_mm=quote.patrimonio_mm,
+            liquidez_diaria_mm=quote.volume_medio,
+            preco_tela=quote.preco,
+            fonte=fonte,
+            fontes={campo: fonte for campo, valor in campos.items() if valor is not None},
+        )
+        indicadores[ticker] = mesclar_indicadores_fii(indicadores.get(ticker), indicador)
+
+
+def _contar_fiis_enriquecidos(ofertas: List[RawOffer]) -> int:
+    return sum(
+        1
+        for oferta in ofertas
+        if isinstance(oferta.metadata, dict) and oferta.metadata.get("fonte_indicadores_fii")
+    )

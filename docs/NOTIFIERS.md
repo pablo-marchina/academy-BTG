@@ -12,12 +12,12 @@ Sistema de notificacao multicanal para alertar sobre oportunidades, anomalias e 
 - **Formato**: Mensagem com resumo das melhores ofertas, scores e taxa
 
 ### Slack (`notifiers/slack.py`)
-- **Configuracao**: `SLACK_WEBHOOK_URL` no `.env`
+- **Configuracao**: `SLACK_BOT_TOKEN` no `.env`
 - **Funcao**: Envia mensagens formatadas para canal do Slack
 - **Formato**: Blocks do Slack com ofertas, scores e acoes
 
 ### WhatsApp (`notifiers/whatsapp.py`)
-- **Configuracao**: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_TO` no `.env`
+- **Configuracao**: `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN` no `.env`
 - **API**: Meta Cloud API
 - **Webhook**: `POST /webhook/whatsapp` para receber mensagens
 

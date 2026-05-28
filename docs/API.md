@@ -188,6 +188,8 @@ curl "http://127.0.0.1:8000/market/brapi/PETR4"
 curl "http://127.0.0.1:8000/market/fii/KNRI11"
 ```
 
+Quando uma fonte externa esta indisponivel, sem permissao ou com recurso removido, esses endpoints retornam colecoes vazias ou objeto `dados` vazio em vez de derrubar a API.
+
 ---
 
 ## Prospectos (PDF)
@@ -258,4 +260,4 @@ curl "http://127.0.0.1:8000/webhook/whatsapp?hub.mode=subscribe&hub.verify_token
 curl "http://127.0.0.1:8000/stats"
 ```
 
-`/stats` retorna: `total_ofertas`, `com_score`, `score_medio`, `ultima_coleta` (timestamp da última execução do pipeline).
+`/stats` retorna: `total_ofertas`, `com_score`, `score_medio`, `ultima_coleta` (timestamp da ultima execucao do pipeline). O endpoint inicializa/verifica o schema antes da consulta e registra stack trace em log se houver falha.

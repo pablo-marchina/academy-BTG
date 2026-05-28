@@ -12,9 +12,10 @@ O BTG Intelligence acompanha, compara e analisa ofertas primarias do mercado bra
 .\venv\Scripts\activate
 pip install -r requirements.txt
 Copy-Item .env.example .env
-$env:API_AUTH_DISABLED='true'
 .\venv\Scripts\uvicorn.exe src.api.app:app --host 127.0.0.1 --port 8000
 ```
+
+Para uso local, confirme no `.env`: `ENV=development` e `API_AUTH_DISABLED=true`.
 
 Verifique a API em `http://127.0.0.1:8000/health`.
 
@@ -68,6 +69,34 @@ Mostra identificacao, taxa, confianca, waterfall XAI, score por criterio, anomal
 4. Consulte Qualidade quando houver lacunas ou baixa confianca.
 5. Use Operacoes para atualizar dados e gerar complementos.
 
+## Frescor dos dados
+
+O aviso "Dados antigos. Ultima coleta ha X dia(s)" usa a ultima execucao registrada da pipeline em `pipeline_runs.criado_em`, exposta por `/health` e `/stats` como `ultima_coleta`.
+
+Isso significa:
+
+- A tela pode estar exibindo todas as ofertas salvas no banco e ainda assim mostrar "dados antigos" se a pipeline nao roda ha mais de 6 horas.
+- O Cockpit busca `/ofertas?limite=1000`; se o banco tem menos de 1000 ofertas, ele carrega todo o universo persistido.
+- A tabela principal prioriza score e filtros de decisao, nao necessariamente recencia de coleta.
+- A aba Operacoes mostra o historico da pipeline, status do scheduler e a proxima execucao agendada.
+
+Como verificar se a base esta fresca:
+
+```powershell
+Invoke-RestMethod "http://127.0.0.1:8000/health"
+Invoke-RestMethod "http://127.0.0.1:8000/stats"
+Invoke-RestMethod "http://127.0.0.1:8000/pipeline/historico?limite=5"
+Invoke-RestMethod "http://127.0.0.1:8000/pipeline/scheduler/status"
+```
+
+Como atualizar manualmente:
+
+```powershell
+Invoke-RestMethod -Method Post "http://127.0.0.1:8000/pipeline/run?force=true"
+```
+
+Se a ultima coleta continuar antiga, verifique se o backend foi iniciado com o scheduler ativo e se `COLETA_STARTUP_CATCHUP=true` no `.env`.
+
 ## Solucao de problemas
 
 ### A tela mostra API offline
@@ -77,6 +106,10 @@ Confirme que o backend esta rodando em `http://127.0.0.1:8000` e reinicie o Vite
 ### A API retorna 401
 
 Para a entrega local, rode o backend com `API_AUTH_DISABLED=true`. O frontend nao envia credenciais.
+
+### A tela mostra dados antigos
+
+Abra a aba Operacoes e confira "Scheduler e frescor". Se o scheduler estiver offline, reinicie o backend. Se estiver ativo mas a ultima coleta passar de 6 horas, execute a coleta manual ou aguarde a proxima execucao periodica configurada em `COLETA_INTERVALO_MINUTOS`.
 
 ### Rotas com codigos que possuem `/`
 

@@ -39,8 +39,10 @@ id, numero_requerimento, url_origem, sha256, path_local, tamanho_bytes, codigo_o
 ### `prospecto_extracao` - Extracoes LLM de prospectos
 id, pdf_id, llm_model, status, termos_json, validacao_falhas_json
 
-### `fundamentus_fii` - Dados Fundamentus de FIIs
+### `fundamentus_fii` - Indicadores persistidos de FIIs
 ticker, segmento, cotacao, dividend_yield, p_vp, vacancia_fisica, vacancia_financeira, liquidez_diaria, patrimonio_liq_mm, numero_cotistas
+
+Apesar do nome historico da tabela, ela guarda indicadores FII vindos de Fundamentus, CVM/B3 e Yahoo Finance quando esses dados enriquecem uma oferta.
 
 ### `alertas_competitivos` - Alertas de mercado
 id, tipo, criticidade, mensagem, oferta_id, oferta_codigo, oferta_emissor, valor, threshold, detalhes (JSON), lido, descartado
@@ -48,5 +50,14 @@ id, tipo, criticidade, mensagem, oferta_id, oferta_codigo, oferta_emissor, valor
 ### `controle_alertas` - Controle de deduplicacao de alertas
 chave (PK), ultimo_alerta
 
+## Metadados de Enriquecimento
+
+Dados que nao justificam uma tabela propria ficam em `ofertas.metadata_json`. Exemplos:
+
+- `dados_extras.cvm_dfp`: demonstracoes financeiras CVM DFP por CNPJ do emissor.
+- `fontes_indicadores_fii`: origem por campo de indicadores FII.
+- `campo_fontes`: fonte, ranking e rastreabilidade de campos preenchidos.
+- `lacuna_motivos`: motivo de campos ausentes ou nao observados.
+
 ## Migracoes
-Gerenciadas pelo `src/db/engine.py` que cria/atualiza tabelas automaticamente. Migracoes Alembic estao em `src/db/alembic/versions/`.
+Gerenciadas pelo `src/db/engine.py`, que cria tabelas e adiciona colunas incrementais em SQLite. Migracoes Alembic estao em `src/db/alembic/versions/`.

@@ -2,145 +2,110 @@
 
 ## Visao Geral
 
-O pipeline usa LangGraph para executar 9 etapas em sequencia. Cada etapa e um no do grafo, implementado como funcao pura que recebe e retorna `PipelineState`.
+O pipeline usa LangGraph para executar 9 etapas em sequencia. Cada etapa recebe e retorna `PipelineState`, permitindo coleta, extracao, persistencia, analise, indexacao, alertas e sintese em uma unica execucao auditavel.
 
-## Fluxo
-
-```
+```text
 coletar -> extrair -> persistir -> analisar -> persistir_scores -> graphrag -> detectar -> alertar -> sintetizar
 ```
 
----
+## 1. Coletar
 
-## 1. Coletar (`nodes/coletar.py`)
+`nodes/coletar.py` chama `CollectionPipeline.run()` e depois busca curvas ANBIMA separadamente para normalizacao.
 
-**O que faz**: Executa ~30 coletores em paralelo via `asyncio.gather`.
+Fontes principais:
 
-**Coletores principais**:
-- **CVM**: ofertas (Res. 160), SRE, DFP, IPE, cadastro FII
-- **BCB**: SELIC, IPCA, IGP-M, Focus, curva DI, Olinda
-- **ANBIMA**: debentures, CRI, CRA, FII, FIP, mercado secundario
-- **Tesouro Transparente**: curva de juros
-- **BRAPI**: cotacoes e indicadores
-- **Fundamentus**: FIIs (dividend yield, P/VP, vacancia)
-- **Plataformas**: BTG, XP, Genial
-- **Jina Scraper**: scraping de paginas web
-- **Securitizadoras**: dados de securitizacao
-- **Relações com Investidores**: comunicados de empressas
-- **Agencias de Rating**: notas de credito
-- **RSS News**: noticias do mercado
-- **Yahoo Finance**: dados de mercado
-- **CNPJ Publico**: enriquecimento cadastral (BrasilAPI)
+- CVM: IPE/documentos, ofertas CVM, CVM SRE, cadastro FII e DFP de emissores.
+- ANBIMA: titulos privados e curvas quando a credencial tem permissao.
+- BCB: SGS, Focus, curva DI sintetica e indicadores macro.
+- Tesouro Transparente: curva/precos com descoberta de recurso via CKAN.
+- Plataformas e web: BTG, XP, Genial e Jina.
+- Complementares: securitizadoras, RI de emissores, agencias de rating.
+- FIIs: CVM/B3/Fundamentus/Yahoo Finance, usando tickers reais observados nas ofertas.
+- Cadastro: BrasilAPI para CNPJ publico.
 
-**Retorna**: `(List[RawOffer], List[RawDocument], MacroContext)`
+Retorno: `ofertas`, `documentos`, `macro`, `curvas` e `relatorio_expansao`.
 
----
+## Enriquecimentos de Coleta
 
-## 2. Extrair (`nodes/extrair.py`)
+Apos consolidar e deduplicar ofertas, a pipeline executa enriquecimentos em ordem:
 
-**O que faz**: Processa documentos PDF para extrair campos estruturados.
+1. Normalizacao de produtos.
+2. Cadastro CVM de FIIs.
+3. Cadastro publico de CNPJs.
+4. CVM DFP por CNPJ do emissor, anexado em `metadata.dados_extras.cvm_dfp`.
+5. Indicadores FII por ticker real: B3/CVM/Fundamentus e Yahoo Finance.
 
-**Sub-etapas**:
-1. Baixar PDFs de prospectos
-2. Extrair texto (PyMuPDF / pdfplumber)
-3. Extrair termos economicos via LLM (Groq)
-4. Validar extracao (consistencia, confianca)
-5. Fluxo reflexivo: se confianca baixa, re-extrair com prompt mais especifico
+Esses enriquecimentos nao criam ofertas novas. Eles preenchem metadados, fontes de campos e contagens em `relatorio_expansao.enriquecimentos`.
 
-**Schema de extracao**: 56 campos (taxa, spread, prazo, lastro, rating, covenants, coordenadores, volume, garantias, etc.)
+## 2. Extrair
 
----
+Processa PDFs baixados e extrai campos estruturados:
 
-## 3. Persistir (`nodes/persistir.py`)
+- baixa prospectos/documentos;
+- extrai texto com bibliotecas de PDF;
+- identifica termos economicos com LLM quando configurado;
+- valida consistencia e confianca;
+- registra evidencias por campo.
 
-**O que faz**: Salva dados no SQLite.
+## 3. Persistir
 
-**Operacoes**:
-1. Inicializa banco (`init_db()`)
-2. Para cada oferta: deduplica por codigo/ISIN, cria ou atualiza registro
-3. Persiste documentos, evidencias e dados macro
-4. Reconciliacao de extracoes (mesma oferta de fontes diferentes)
-5. Enriquecimento FII (cadastro CVM + Fundamentus)
-6. Calculo de campos derivados no banco
+Salva no SQLite:
 
----
+- ofertas deduplicadas por codigo/ISIN ou match conservador;
+- documentos e evidencias;
+- macro diaria;
+- indicadores FII em `fundamentus_fii`;
+- metadados DFP em `ofertas.metadata_json`.
 
-## 4. Analisar (`nodes/analisar.py`)
+Tambem roda reconciliacao de campos extraidos e calculos derivados no banco.
 
-**O que faz**: Normaliza, pontua e agrupa ofertas.
+## 4. Analisar
 
-**Operacoes**:
-1. Campos derivados (`derivar_oferta_dict`)
-2. Normalizacao de taxas (CDI, IPCA, PRE)
-3. Calculo de spread vs curva DI
-4. Score engine (12 criterios com pesos)
-5. Clusterizacao (K-means, eps=0.6, min_samples=2)
+Normaliza e pontua ofertas:
 
----
+- calcula campos derivados;
+- normaliza taxas CDI, IPCA e PRE;
+- calcula spread contra curva;
+- executa score de atratividade e confianca;
+- clusteriza ofertas comparaveis.
 
-## 5. Persistir Scores (`nodes/persistir_scores.py`)
+## 5. Persistir Scores
 
-**O que faz**: Salva scores no banco e gera complementos.
+Cria `ScoreLog`, atualiza `ofertas`, gera complementos universais e recalcula derivados com o macro mais recente.
 
-**Operacoes**:
-1. Cria `ScoreLog` para cada oferta
-2. Atualiza campos na tabela `ofertas`
-3. Gera complementos universais (preenche lacunas)
-4. Resumo dos complementos gerados
+## 6. GraphRAG
 
----
+Indexa ofertas no Qdrant quando configurado, atualiza o grafo de conhecimento e habilita consultas semanticas.
 
-## 6. GraphRAG Index (`nodes/graphrag_index.py`)
+## 7. Detectar
 
-**O que faz**: Indexa ofertas no Qdrant para busca semantica.
+Busca sinais pre-publicos em fontes complementares, como securitizadoras, RI e comunicados.
 
-**Operacoes**:
-1. Indexa ofertas em batch no Qdrant
-2. Carrega/recarrega o grafo de conhecimento
-3. Gera resumo de mercado
+## 8. Alertar
 
----
+Envia alertas por canais configurados: Telegram, Slack, WhatsApp e webhook generico.
 
-## 7. Detectar (`nodes/detectar.py`)
+## 9. Sintetizar
 
-**O que faz**: Busca sinais pre-publicos de ofertas.
+Gera resumo da execucao com volumes, scores, erros, fontes e principais sinais.
 
-**Operacoes**:
-1. Coleta dados de Securitizadoras
-2. Coleta dados de Relacoes com Investidores
-3. Identifica potenciais novas ofertas antes do registro CVM
+## Resiliencia Esperada
 
----
-
-## 8. Alertar (`nodes/alertar.py`)
-
-**O que faz**: Envia notificacoes multicanal.
-
-**Canais**:
-- Telegram (`notifiers/telegram.py`)
-- Slack (`notifiers/slack.py`)
-- WhatsApp (`notifiers/whatsapp.py`) - Meta Cloud API
-- Webhook generico (`notifiers/webhook.py`)
-
-**Dispara**: Top 5 ofertas com score > 65, alertas competitivos, anomalias detectadas.
-
----
-
-## 9. Sintetizar (`nodes/sintetizar.py`)
-
-**O que faz**: Gera resumo textual da execucao.
-
-**Conteudo do resumo**:
-- Total de ofertas coletadas
-- Novas ofertas vs atualizadas
-- Scores medios por produto
-- Erros e warnings
-- Principais eventos detectados
-
----
+- ANBIMA 403: credencial sem permissao; retorna vazio e segue.
+- BCB SGS incompleto: tenta series individualmente.
+- Tesouro/ANBIMA secundario 404: retorna lista vazia.
+- Plataformas com timeout: retorna vazio; Jina continua como fallback.
+- Fontes complementares indisponiveis: registram warning e nao abortam o ciclo.
 
 ## Validacao
 
 ```powershell
-pytest -q tests\test_pipeline.py tests\test_api.py
+pytest -q tests\test_pipeline_stabilization.py tests\test_api.py tests\test_pipeline.py tests\test_collectors.py
+```
+
+Execucao manual:
+
+```powershell
+Invoke-RestMethod -Method Post "http://127.0.0.1:8000/pipeline/run?force=true"
+Invoke-RestMethod "http://127.0.0.1:8000/pipeline/historico?limite=20"
 ```
