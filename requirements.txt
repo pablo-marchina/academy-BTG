@@ -36,7 +36,7 @@ apscheduler>=3.10.4,<4
 # Alertas e canais
 python-telegram-bot>=21.0
 slack-sdk>=3.30.0
-pywa>=3.9.0,<4
+pywa>=3.9.0,<5
 
 # Documentos e exportacao
 fpdf2>=2.7.0
