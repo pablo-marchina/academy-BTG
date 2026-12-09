@@ -1,3 +1,15 @@
+# BTG Intelligence — Financial Analytics
+
+Financial intelligence platform for monitoring Brazilian primary-market offerings and comparing yield spreads, credit premiums and financial benchmarks. Developed in the context of the Inteli Academy case.
+
+**Technical focus:** Python, FastAPI, LangGraph, React, data ingestion and financial mathematics; rate normalization, yield/spread calculations and explainable scoring.
+
+**Evaluation:** the repository contains financial calculation logic and documentation. Treat source availability, calculated scores and operational readiness as separate claims. No investment performance or institutional adoption is implied.
+
+*The original project documentation, setup instructions and institutional context are preserved below.*
+
+---
+
 # BTG Intelligence
 
 Plataforma para monitorar, enriquecer, analisar e comparar ofertas primarias do mercado brasileiro. O projeto combina uma API FastAPI, pipeline LangGraph, coletores de dados publicos/privados, motores analiticos e um frontend React para operacao diaria.
