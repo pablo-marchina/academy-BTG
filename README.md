@@ -8,6 +8,29 @@ Financial intelligence platform for monitoring Brazilian primary-market offering
 
 *The original project documentation, setup instructions and institutional context are preserved below.*
 
+## Mathematical engine and product flow
+
+```mermaid
+flowchart LR
+ A[Offer and public market data] --> B[Normalization and enrichment]
+ B --> C[Effective rates and DI interpolation]
+ C --> D[Spreads and credit benchmarks]
+ D --> E[Scoring and explainable comparison]
+```
+
+| Implemented calculation | Inspect |
+| --- | --- |
+| Annual effective rate | `to_tea` |
+| Business to calendar days | `du_to_dc` — documented approximation |
+| DI curve interpolation | `interpolar_vertice_di` |
+| Credit premium and benchmark spread | `calcular_premio_credito`, `calcular_spread_vs_benchmark` |
+| Percentile normalization | `calcular_percentile`, `normalizar_por_percentil` |
+
+For example, the IPCA-plus conversion compounds the inflation rate and real spread rather than simply adding them: at 4% inflation and 6% real spread, the nominal rate is 10.24% under this calculation. These illustrative inputs are not market quotes.
+
+[Inspect the engine](src/analytics/math_engine.py) · [Original tests](tests/test_math_engine.py) · [Technical case study](https://pablo-marchina.github.io/case-studies.html#btg).
+
+
 ---
 
 # BTG Intelligence
